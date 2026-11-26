@@ -525,13 +525,13 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column" gap="sm">
         {/* What the pane is: the engine draws no title while it is the only pane. A quiet
-            caption in the terminal; on the desktop the largest text, above the repo's name. */}
+            caption in the terminal; on the desktop a heading, a step above the repo's name. */}
         {e.surface === 'terminal' ? (
           <Text dimColor bold>
             TODO
           </Text>
         ) : (
-          <Text size="title" weight="bold">
+          <Text size="heading" weight="bold">
             TODO
           </Text>
         )}
@@ -539,7 +539,7 @@ export const register: Register = on => {
         {current.repo && (
           <Box flexDirection="row" justifyContent="space-between" alignItems="flex-start">
             <Box flexDirection="column" flexShrink={1}>
-              <Text size="heading" weight="semibold">
+              <Text size="body" weight="semibold">
                 {current.repo}
               </Text>
               <Text size="caption" dimColor mono>

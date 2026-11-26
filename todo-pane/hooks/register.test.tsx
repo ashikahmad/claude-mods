@@ -166,7 +166,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
     const caption = await ui.find({ type: 'Text', text: /^TODO$/ })
     expect(caption).toBeTruthy()
-    if (surface === 'desktop') expect(caption?.props.size).toBe('title')
+    if (surface === 'desktop') expect(caption?.props.size).toBe('heading')
     await ui.unmount()
   })
 }
