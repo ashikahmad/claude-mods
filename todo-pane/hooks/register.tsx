@@ -5,6 +5,8 @@ import type { TodoItem, TodoState, TodoView } from '../types'
 
 // A per-repo, per-branch ToDo list kept as markdown outside the repo:
 // ~/Documents/ClaudeToDos/<repo>/<branch, "/" as "__">.md
+// Outside a git repository the folder names it instead, with no branch and no commits:
+// ~/Documents/ClaudeToDos/<folder>/todo.md
 //
 //   - [ ] to do         - [*] current (one at a time)
 //   - [/] half-done     - [x] done
@@ -12,7 +14,7 @@ import type { TodoItem, TodoState, TodoView } from '../types'
 // Order is priority. `## Name` headings group the items under them. A trailing
 // `abc1234..` (started) or `abc1234..def5678` (done) names the commits an item
 // covers. Lines indented under an item are its notes. The pane polls the file,
-// so edits from anywhere show up.
+// so edits from anywhere show up. A press on a box ticks it; Start (on hover) makes an item current.
 
 const PANE = 'todo'
 const TITLE = 'ToDo'
@@ -22,13 +24,16 @@ const POLL_MS = 2000
 const view = atom({ plugin: 'todo-pane', key: 'view' } as const, { groups: [], items: [] } as TodoView, {
   shape: 'view-2',
 })
+/** While on, each row shows ▲ ▼ in place of its other controls. */
+const isSorting = atom({ plugin: 'todo-pane', key: 'isSorting' } as const, false)
 
 const ITEM = /^- \[([ xX*/])\] ?(.*)$/
 const GROUP = /^##\s+(.*?)\s*$/
 const COMMITS = /\s+`([0-9a-f]{7,40}\.\.(?:[0-9a-f]{7,40})?|[0-9a-f]{7,40})`$/
 const GLYPH: Record<TodoState, string> = { ' ': '⬜', '*': '▶️', '/': '⏸️', x: '✅' }
 
-type Place = { path: string; repo: string; branch: string; top: string; head: string }
+/** `branch` is undefined and `head` empty outside a git repository. */
+type Place = { path: string; repo: string; branch?: string; top: string; head: string }
 /**
  * `groups` in file order; each item names its own (undefined: above the first heading).
  * `intros` keeps lines between a heading and its first item.
@@ -123,9 +128,9 @@ function format(doc: Doc): string {
 
 function header(place: Place): string[] {
   return [
-    `# ToDo · ${place.repo} @ ${place.branch}`,
+    `# ToDo · ${place.repo}${place.branch ? ` @ ${place.branch}` : ''}`,
     '',
-    `Worktree: ${place.top}`,
+    `${place.branch ? 'Worktree' : 'Folder'}: ${place.top}`,
     'States: `[ ]` to do · `[*]` current · `[/]` half-done · `[x]` done. Order is priority.',
     'A trailing `abc1234..def5678` names the commits an item covers. `## Name` headings group items.',
   ]
@@ -147,7 +152,12 @@ async function locate($: EngineInterface): Promise<Place | undefined> {
     ['git', 'rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel', '--abbrev-ref', 'HEAD'],
     { cwd },
   )
-  if (ran.exitCode !== 0) return undefined
+  if (ran.exitCode !== 0) {
+    // No git: the folder alone names the list.
+    const top = cwd.replace(/\/+$/, '')
+    const repo = top.split('/').pop() || 'root'
+    return { path: `${home}/${FOLDER}/${repo}/todo.md`, repo, top, head: '' }
+  }
   const [common, top, abbrev] = ran.stdout.trim().split('\n')
   const headRan = await $.process.run(['git', 'rev-parse', '--short', 'HEAD'], { cwd })
   const head = headRan.exitCode === 0 ? headRan.stdout.trim() : ''
@@ -163,6 +173,9 @@ async function locate($: EngineInterface): Promise<Place | undefined> {
 // Reading and changing it
 // -----------------------------------------------------------------------------
 
+/** Bumped after each add from the pane's field, so it is drawn empty again. */
+let added = 0
+
 let lastPath = ''
 let lastMtime = -1
 
@@ -170,7 +183,7 @@ async function refresh($: EngineInterface, force = false): Promise<Place | undef
   try {
     const place = await locate($)
     if (!place) {
-      await update($, view, () => ({ groups: [], items: [], error: 'Not in a git repository.' }))
+      await update($, view, () => ({ groups: [], items: [], error: 'No folder to keep a list for.' }))
       return undefined
     }
     const exists = await $.fs.exists(place.path)
@@ -196,7 +209,7 @@ async function refresh($: EngineInterface, force = false): Promise<Place | undef
 /** Reads the file as it is now, changes it, writes it back and redraws. */
 async function change($: EngineInterface, edit: (doc: Doc, place: Place) => string | void): Promise<string> {
   const place = await locate($)
-  if (!place) return 'Not in a git repository.'
+  if (!place) return 'No folder to keep a list for.'
   const exists = await $.fs.exists(place.path)
   const doc: Doc = exists
     ? parse(await $.fs.read(place.path))
@@ -207,6 +220,28 @@ async function change($: EngineInterface, edit: (doc: Doc, place: Place) => stri
   await $.fs.write(place.path, format(doc))
   await refresh($, true)
   return ''
+}
+
+/**
+ * Moves item `i` one place up (-1) or down (+1). At the edge of its group it crosses into
+ * the neighbouring group (empty ones included), landing at that group's near end.
+ */
+function moveBy(doc: Doc, i: number, by: -1 | 1): boolean {
+  const item = doc.items[i]
+  if (!item) return false
+  const neighbour = doc.items[i + by]
+  if (neighbour && neighbour.group === item.group) {
+    doc.items[i] = neighbour
+    doc.items[i + by] = item
+    return true
+  }
+  const hasLoose = doc.items.some(other => other.group === undefined)
+  const order: (string | undefined)[] = [...(hasLoose ? [undefined] : []), ...doc.groups]
+  const next = order.indexOf(item.group) + by
+  if (next < 0 || next >= order.length) return false
+  // Kept at its index, sortByGroup puts it at the end of the group above or the start of the one below.
+  item.group = order[next]
+  return true
 }
 
 function setState(item: TodoItem, state: TodoState, doc: Doc, head: string) {
@@ -222,8 +257,8 @@ function setState(item: TodoItem, state: TodoState, doc: Doc, head: string) {
   item.state = state
 }
 
-/** A press on a row: to do → current → done → to do; half-done → current. */
-const NEXT: Record<TodoState, TodoState> = { ' ': '*', '*': 'x', '/': '*', x: ' ' }
+/** A press on a box ticks it as a checkbox does: anything open → done, done → to do. */
+const TICK: Record<TodoState, TodoState> = { ' ': 'x', '*': 'x', '/': 'x', x: ' ' }
 
 const USAGE = [
   '/todo                     open the pane',
@@ -331,11 +366,17 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
     }
     case 'path': {
       const place = await locate($)
-      return place ? place.path : 'Not in a git repository.'
+      return place ? place.path : 'No folder to keep a list for.'
     }
     default:
       return USAGE
   }
+}
+
+/** An item's first written note line, trimmed of its indent and list mark. */
+function firstNote(item: TodoItem): string | undefined {
+  const line = item.notes.find(note => note.trim() !== '')
+  return line?.trim().replace(/^[-*]\s+/, '')
 }
 
 /** The pane's sections: ungrouped items (if any), then each group, items numbered as in the file. */
@@ -354,7 +395,7 @@ function sections(current: TodoView): { title?: string; rows: { item: TodoItem; 
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
-    await $.command.register({ name: 'todo', description: 'Your ToDo list for this repo and branch (/todo help)' })
+    await $.command.register({ name: 'todo', description: 'Your ToDo list for this repo and branch, or this folder (/todo help)' })
     await refresh($, true)
     $.clock.every(POLL_MS, () => {
       void refresh($)
@@ -379,7 +420,7 @@ export const register: Register = on => {
           id: 'todo-pane:list',
           scope: 'session' as const,
           text: [
-            `The user keeps a ToDo list for this repo and branch at ${current.path} (markdown, shown in a side pane).`,
+            `The user keeps a ToDo list for this ${current.branch ? 'repo and branch' : 'folder'} at ${current.path} (markdown, shown in a side pane).`,
             'States: `- [ ]` to do, `- [*]` current (at most one), `- [/]` half-done, `- [x]` done. Order is priority; `## Name` headings group the items under them.',
             'A trailing `abc1234..` or `abc1234..def5678` names the commits an item covers; lines indented under an item are its notes.',
             'Read it when the user asks about their tasks or progress. Edit it only when the user asks you to add, change, tick or reorder items; keep the format and everything you do not change as it is.',
@@ -390,69 +431,228 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button } = $.ui.resolve(e)
+    const { Box, Text, Button, Input, Progress } = $.ui.resolve(e)
     const current = await read($, view)
-    const press = (i: number) => async () => {
+    const total = current.items.length
+    const done = current.items.filter(item => item.state === 'x').length
+    const now = current.items.findIndex(item => item.state === '*')
+    const set = (i: number, to: (state: TodoState) => TodoState) => async () => {
       await change($, (doc, place) => {
         const item = doc.items[i]
-        if (item) setState(item, NEXT[item.state], doc, place.head)
+        if (item) setState(item, to(item.state), doc, place.head)
       })
     }
-    const counts = (['*', '/', ' ', 'x'] as TodoState[])
-      .map(state => [state, current.items.filter(item => item.state === state).length] as const)
-      .filter(([, n]) => n > 0)
-      .map(([state, n]) => `${n} ${{ '*': 'current', '/': 'half-done', ' ': 'to do', x: 'done' }[state]}`)
-      .join(' · ')
+    const sorting = (await read($, isSorting)) && total > 1
+    const toggleSort = async () => {
+      await update($, isSorting, wasSorting => !wasSorting)
+    }
+    const move = (i: number, by: -1 | 1) => async () => {
+      await change($, doc => {
+        if (!moveBy(doc, i, by)) return 'Already at the edge.'
+      })
+    }
+    // Hover reveals the row's Start control where a surface has a pointer.
+    const canHover = e.surface !== 'terminal'
+    const mark = (state: TodoState) => GLYPH[state]
+    const progress = total > 0 && (
+      <Progress label="Progress" value={done} max={total} valueText={`${done} of ${total} done`} color="success" />
+    )
 
+    // The desktop app's minimized pane: a glance, no controls (clicks may not reach it).
+    if (e.props.placement === 'widget') {
+      const nowItem = current.items[now]
+      const upNext = current.items.find(item => item.state === ' ' || item.state === '/')
+      return (
+        <Box flexDirection="column" gap="xs">
+          {current.error && <Text color="error">{current.error}</Text>}
+          {nowItem ? (
+            <Text weight="semibold">
+              {mark('*')} {nowItem.text}
+            </Text>
+          ) : (
+            <Text dimColor>Nothing in progress</Text>
+          )}
+          {upNext && (
+            <Text size="caption" dimColor wrap="truncate-end">
+              Next: {upNext.text}
+            </Text>
+          )}
+          {progress}
+        </Box>
+      )
+    }
+
+    const nowItem = current.items[now]
     return (
-      <Box flexDirection="column">
+      <Box flexDirection="column" gap="sm">
+        {/* Header: where the list is, and the file. */}
         {current.repo && (
-          <Text bold>
-            {current.repo} <Text dimColor>@ {current.branch}</Text>
-          </Text>
+          <Box flexDirection="row" justifyContent="space-between" alignItems="flex-start">
+            <Box flexDirection="column" flexShrink={1}>
+              <Text size="heading" weight="semibold">
+                {current.repo}
+              </Text>
+              <Text size="caption" dimColor mono>
+                {current.branch ?? 'no git'}
+              </Text>
+            </Box>
+            {current.path && (
+              <Box flexDirection="row" gap="sm" flexShrink={0}>
+                {total > 1 &&
+                  (sorting ? (
+                    <Button key="todo-sort" variant="primary" onPress={toggleSort}>
+                      Done
+                    </Button>
+                  ) : (
+                    <Button key="todo-sort" plain dimColor onPress={toggleSort}>
+                      Sort
+                    </Button>
+                  ))}
+                {!sorting && (
+                  <Button key="todo-open" plain dimColor onPress={async () => void (await runCommand($, 'open'))}>
+                    Open file
+                  </Button>
+                )}
+              </Box>
+            )}
+          </Box>
         )}
-        {counts && <Text dimColor>{counts}</Text>}
         {current.error && <Text color="error">{current.error}</Text>}
-        {current.path && current.items.length === 0 && (
-          <Text dimColor>No items yet. /todo add &lt;text&gt;</Text>
+        {progress}
+
+        {/* What is being worked on now. */}
+        {nowItem && (
+          <Box flexDirection="column" borderStyle="round" borderColor="claude" paddingX={1}>
+            <Box flexDirection="row" justifyContent="space-between" alignItems="center">
+              <Text size="caption" color="claude" weight="semibold">
+                NOW
+              </Text>
+              <Button key="todo-now-done" plain onPress={set(now, () => 'x')}>
+                <Text size="caption" color="success">
+                  ✓ Done
+                </Text>
+              </Button>
+            </Box>
+            <Text weight="semibold">{nowItem.text}</Text>
+            {firstNote(nowItem) && (
+              <Text size="caption" dimColor wrap="truncate-end">
+                {firstNote(nowItem)}
+              </Text>
+            )}
+            {nowItem.commits && (
+              <Text size="caption" dimColor mono>
+                {nowItem.commits}
+              </Text>
+            )}
+          </Box>
         )}
+
+        {current.path && total === 0 && (
+          <Text dimColor>No items yet. Add one below.</Text>
+        )}
+
         {sections(current).map(section => (
           <Box key={`todo-group-${section.title ?? ''}`} flexDirection="column" marginTop={1}>
             {section.title !== undefined && (
-              <Text bold>
-                {section.title}{' '}
-                <Text dimColor>
-                  {section.rows.filter(row => row.item.state === 'x').length}/{section.rows.length}
+              // A little air under the title where the surface has sub-line spacing.
+              <Box flexDirection="row" justifyContent="space-between" marginBottom={e.surface === 'terminal' ? 0 : 'xs'}>
+                <Text weight="semibold" color="subtle">
+                  {section.title}
                 </Text>
+                <Text size="caption" dimColor tabular>
+                  {`${section.rows.filter(row => row.item.state === 'x').length}/${section.rows.length}`}
+                </Text>
+              </Box>
+            )}
+            {section.rows.length === 0 && (
+              <Text size="caption" dimColor italic>
+                Empty
               </Text>
             )}
-            {section.rows.map(({ item, i }) => (
-              // Two columns, as a bulleted list: the checkbox, then the text, whose wrapped
-              // lines stay clear of the checkbox.
-              <Box key={`todo-row-${i}`} flexDirection="row">
-                <Box width={3} flexShrink={0}>
-                  <Button key={`todo-${i}`} plain onPress={press(i)}>
-                    {GLYPH[item.state]}
-                  </Button>
+            {section.rows.map(({ item, i }) => {
+              const isDone = item.state === 'x'
+              // The current item is shown in the NOW card; here it only keeps its place.
+              const isNow = item.state === '*'
+              const note = isNow ? undefined : firstNote(item)
+              return (
+                // Two columns: the box, then the text, whose wrapped lines stay clear of it.
+                <Box key={`todo-row-${i}`} flexDirection="row" alignItems="flex-start" hover={canHover ? { scope: `todo-row-${i}` } : undefined}>
+                  <Box width={3} flexShrink={0}>
+                    <Button
+                      key={`todo-${i}`}
+                      plain
+                      dimColor={isDone}
+                      onPress={set(i, state => TICK[state])}
+                    >
+                      {GLYPH[item.state]}
+                    </Button>
+                  </Box>
+                  <Box flexGrow={1} flexShrink={1} flexDirection="column">
+                    <Text dimColor={isDone || isNow} strikethrough={isDone} italic={isNow}>
+                      <Text dimColor tabular>{`${i + 1}. `}</Text>
+                      {item.text}
+                      {isNow && <Text size="caption" color="claude">{'  in progress'}</Text>}
+                    </Text>
+                    {note && (
+                      <Text size="caption" dimColor wrap="truncate-end">
+                        {note}
+                      </Text>
+                    )}
+                    {item.commits && isDone && (
+                      <Text size="caption" dimColor mono>
+                        {item.commits}
+                      </Text>
+                    )}
+                  </Box>
+                  {sorting && (
+                    <Box flexDirection="row" gap="xs" flexShrink={0}>
+                      <Button key={`todo-up-${i}`} plain dimColor={i === 0} onPress={move(i, -1)}>
+                        ▲
+                      </Button>
+                      <Button key={`todo-down-${i}`} plain dimColor={i === total - 1} onPress={move(i, 1)}>
+                        ▼
+                      </Button>
+                    </Box>
+                  )}
+                  {!sorting && canHover && !isDone && !isNow && (
+                    <Box flexShrink={0} display="none" hover={{ scope: `todo-row-${i}`, display: 'flex' }}>
+                      <Button key={`todo-start-${i}`} plain onPress={set(i, () => '*')}>
+                        <Text size="caption" color="claude">
+                          ▶ Start
+                        </Text>
+                      </Button>
+                    </Box>
+                  )}
                 </Box>
-                <Box flexGrow={1} flexShrink={1}>
-                  <Text dimColor={item.state === 'x'} bold={item.state === '*'}>
-                    {`${i + 1}. ${item.text}`}
-                    {item.commits && <Text dimColor>{` ${item.commits}`}</Text>}
-                  </Text>
-                </Box>
-              </Box>
-            ))}
+              )
+            })}
           </Box>
         ))}
-        {current.path && (
-          <Box marginTop={1}>
-            <Button key="todo-open" onPress={async () => void (await runCommand($, 'open'))}>
-              Open file
-            </Button>
+
+        {current.path && !sorting && (
+          <Box marginTop={1} flexDirection="column" width="100%">
+            {/* A new key after each add empties the field. */}
+            <Input
+              key={`todo-add-${added}`}
+              placeholder="[#group] New task"
+              submitLabel="Add Task"
+              onSubmit={async (value: string) => {
+                const text = value.trim()
+                if (!text) return
+                added += 1
+                const said = await runCommand($, `add ${text}`)
+                if (!said.startsWith('Added')) void $.ui.toast(said)
+              }}
+            />
           </Box>
         )}
-        <Text dimColor>Press a box: to do → current → done. /todo help</Text>
+        <Text size="caption" dimColor>
+          {sorting
+            ? '▲ ▼ move a task; at a group’s edge it moves into the next group'
+            : canHover
+            ? 'Click a box to tick it · hover a row to start it · /todo help'
+            : 'Click a box to tick it · /todo start <n> · /todo help'}
+        </Text>
       </Box>
     )
   })

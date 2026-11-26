@@ -13,9 +13,10 @@ export type TodoItem = {
 }
 
 export type TodoView = {
-  /** The list's file; undefined outside a git repository. */
+  /** The list's file; undefined until it is located. */
   path?: string
   repo?: string
+  /** Undefined outside a git repository. */
   branch?: string
   /** The `## headings`, in file order, empty ones included. */
   groups: string[]
@@ -26,6 +27,6 @@ export type TodoView = {
 
 declare module 'claude-code' {
   interface PluginState {
-    'todo-pane': { view: Shaped<TodoView> }
+    'todo-pane': { view: Shaped<TodoView>; isSorting: boolean }
   }
 }
