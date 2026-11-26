@@ -473,14 +473,17 @@ export const register: Register = on => {
     // The terminal's own Progress takes several lines; there a one-line bar, the figure beside it.
     const progressLine = () => {
       const label = `${done} of ${total} done`
-      const width = Math.max(8, Math.min(40, (e.props.bodyColumns ?? 40) - label.length - 2))
+      // The bar takes the width the figure leaves; the figure sits at the trailing edge.
+      const width = Math.max(8, (e.props.bodyColumns ?? 40) - label.length - 3)
       const filled = Math.round((done / total) * width)
       return (
-        <Text>
-          <Text color="success">{'━'.repeat(filled)}</Text>
-          <Text dimColor>{'─'.repeat(width - filled)}</Text>
-          <Text dimColor tabular>{`  ${label}`}</Text>
-        </Text>
+        <Box flexDirection="row" justifyContent="space-between">
+          <Text>
+            <Text color="success">{'━'.repeat(filled)}</Text>
+            <Text dimColor>{'─'.repeat(width - filled)}</Text>
+          </Text>
+          <Text dimColor tabular>{label}</Text>
+        </Box>
       )
     }
     const progress =

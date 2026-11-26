@@ -165,7 +165,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await $.session.start({ cwd: '/src/wt/x', surface, isInteractive: true })
 
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect(await ui.find({ type: 'Text', text: surface === 'desktop' ? /^1 of 1 done$/ : /^━+\s+1 of 1 done$/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /^1 of 1 done$/ })).toBeTruthy()
+    // The terminal's bar fills the width the figure leaves (the pane is 50 columns here).
+    if (surface === 'terminal') expect((await ui.find({ type: 'Text', text: /^━+$/ }))?.text.length).toBe(50 - '1 of 1 done'.length - 3)
     if (surface === 'desktop') expect(await ui.find({ type: 'Svg' })).toBeTruthy()
     // The terminal's bar is one line of text, not the surface's taller Progress.
     if (surface === 'terminal') expect(await ui.find({ type: 'Progress' })).toBeFalsy()
