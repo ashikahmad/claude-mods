@@ -524,26 +524,14 @@ export const register: Register = on => {
     const nowItem = current.items[now]
     return (
       <Box flexDirection="column" gap="sm">
-        {/* What the pane is: the engine draws no title while it is the only pane. A quiet
-            caption in the terminal; on the desktop a heading, a step above the repo's name. */}
-        {e.surface === 'terminal' ? (
-          <Text dimColor bold>
-            TODO
-          </Text>
-        ) : (
-          <Text size="heading" weight="bold">
-            TODO
-          </Text>
-        )}
         {/* Header: where the list is, and the file. */}
         {current.repo && (
           <Box flexDirection="row" justifyContent="space-between" alignItems="flex-start">
-            <Box flexDirection="column" flexShrink={1}>
-              <Text size="body" weight="semibold">
-                {current.repo}
-              </Text>
-              <Text size="caption" dimColor mono>
-                {current.branch ?? 'no git'}
+            {/* What the pane is, and where: the engine draws no title while it is the only pane. */}
+            <Box flexShrink={1}>
+              <Text size="heading" weight="semibold" bold>
+                {`TODO: ${current.repo} `}
+                <Text weight="regular" bold={false} dimColor>{`(${current.branch ?? 'no git'})`}</Text>
               </Text>
             </Box>
             {current.path && (
@@ -566,6 +554,11 @@ export const register: Register = on => {
               </Box>
             )}
           </Box>
+        )}
+        {!current.repo && (
+          <Text size="heading" weight="semibold" bold>
+            TODO
+          </Text>
         )}
         {current.error && <Text color="error">{current.error}</Text>}
         {progress}

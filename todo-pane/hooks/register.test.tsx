@@ -159,14 +159,12 @@ test('the pane shows each group with its done count', async ($, on) => {
 })
 
 for (const surface of ['terminal', 'desktop'] as const) {
-  test(`${surface}: the pane says it is the ToDo list, above the repo`, async ($, on) => {
+  test(`${surface}: the header says TODO: repo (branch)`, async ($, on) => {
     fakeHost(on, new Map([[PATH, '- [ ] One\n']]), { sha: '1111111' })
     await $.session.start({ cwd: '/src/wt/x', surface, isInteractive: true })
 
     const ui = await $.ui.mount({ ...PANE, surface })
-    const caption = await ui.find({ type: 'Text', text: /^TODO$/ })
-    expect(caption).toBeTruthy()
-    if (surface === 'desktop') expect(caption?.props.size).toBe('heading')
+    expect((await ui.find({ type: 'Text', text: /^TODO: / }))?.text).toBe('TODO: app (feature/x)')
     await ui.unmount()
   })
 }
@@ -217,7 +215,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(files.get(path)!.endsWith('- [x] Plain item\n')).toBe(true)
 
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect((await ui.find({ type: 'Text', text: /^notes/ }))?.text).toBe('notes')
+    expect((await ui.find({ type: 'Text', text: /^TODO: / }))?.text).toBe('TODO: notes (no git)')
     await ui.unmount()
   })
 }
