@@ -30,6 +30,17 @@ const isSorting = atom({ plugin: 'todo-pane', key: 'isSorting' } as const, false
 const ITEM = /^- \[([ xX*/])\] ?(.*)$/
 const GROUP = /^##\s+(.*?)\s*$/
 const COMMITS = /\s+`([0-9a-f]{7,40}\.\.(?:[0-9a-f]{7,40})?|[0-9a-f]{7,40})`$/
+/** A 6px bar as wide as its slot: a grey track that reads on light and dark, the done part green. */
+function progressSvg(fraction: number): string {
+  const fill = Math.round(Math.min(1, Math.max(0, fraction)) * 400)
+  return (
+    '<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="6" viewBox="0 0 400 6" preserveAspectRatio="none">' +
+    '<rect width="400" height="6" rx="3" fill="rgba(128,128,128,0.3)"/>' +
+    (fill > 0 ? `<rect width="${fill}" height="6" rx="3" fill="#34C759"/>` : '') +
+    '</svg>'
+  )
+}
+
 const GLYPH: Record<TodoState, string> = { ' ': '⬜', '*': '▶️', '/': '⏸️', x: '✅' }
 
 /** `branch` is undefined and `head` empty outside a git repository. */
@@ -431,7 +442,10 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button, Input, Progress } = $.ui.resolve(e)
+    const elements = $.ui.resolve(e)
+    const { Box, Text, Button, Input, Progress } = elements
+    // The terminal's table lists Svg too, but draws none there.
+    const Svg = e.surface !== 'terminal' && 'Svg' in elements ? elements.Svg : undefined
     const current = await read($, view)
     const total = current.items.length
     const done = current.items.filter(item => item.state === 'x').length
@@ -454,9 +468,18 @@ export const register: Register = on => {
     // Hover reveals the row's Start control where a surface has a pointer.
     const canHover = e.surface !== 'terminal'
     const mark = (state: TodoState) => GLYPH[state]
-    const progress = total > 0 && (
-      <Progress label="Progress" value={done} max={total} valueText={`${done} of ${total} done`} color="success" />
-    )
+    // Where the surface draws an Svg (the desktop app), the bar is ours, so its empty
+    // track always shows; elsewhere the surface's own Progress.
+    const progress =
+      total > 0 &&
+      (Svg !== undefined ? (
+        <Box flexDirection="column" gap="xs">
+          <Text size="caption" dimColor tabular>{`${done} of ${total} done`}</Text>
+          <Svg source={progressSvg(done / total)} alt={`${done} of ${total} done`} height={6} />
+        </Box>
+      ) : (
+        <Progress label="Progress" value={done} max={total} valueText={`${done} of ${total} done`} color="success" />
+      ))
 
     // The desktop app's minimized pane: a glance, no controls (clicks may not reach it).
     if (e.props.placement === 'widget') {
@@ -588,7 +611,7 @@ export const register: Register = on => {
                     </Button>
                   </Box>
                   <Box flexGrow={1} flexShrink={1} flexDirection="column">
-                    <Text dimColor={isDone || isNow} strikethrough={isDone} italic={isNow}>
+                    <Text dimColor={isDone || isNow} italic={isNow}>
                       <Text dimColor tabular>{`${i + 1}. `}</Text>
                       {item.text}
                       {isNow && <Text size="caption" color="claude">{'  in progress'}</Text>}
