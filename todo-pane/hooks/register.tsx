@@ -470,9 +470,22 @@ export const register: Register = on => {
     const mark = (state: TodoState) => GLYPH[state]
     // Where the surface draws an Svg (the desktop app), the bar is ours, so its empty
     // track always shows; elsewhere the surface's own Progress.
+    // The terminal's own Progress takes several lines; there a one-line bar, the figure beside it.
+    const progressLine = () => {
+      const label = `${done} of ${total} done`
+      const width = Math.max(8, Math.min(40, (e.props.bodyColumns ?? 40) - label.length - 2))
+      const filled = Math.round((done / total) * width)
+      return (
+        <Text>
+          <Text color="success">{'━'.repeat(filled)}</Text>
+          <Text dimColor>{'─'.repeat(width - filled)}</Text>
+          <Text dimColor tabular>{`  ${label}`}</Text>
+        </Text>
+      )
+    }
     const progress =
       total > 0 &&
-      (Svg !== undefined ? (
+      (e.surface === 'terminal' ? progressLine() : Svg !== undefined ? (
         <Box flexDirection="column" gap="xs">
           <Text size="caption" dimColor tabular>{`${done} of ${total} done`}</Text>
           <Svg source={progressSvg(done / total)} alt={`${done} of ${total} done`} height={6} />
@@ -579,7 +592,8 @@ export const register: Register = on => {
             {section.title !== undefined && (
               // A little air under the title where the surface has sub-line spacing.
               <Box flexDirection="row" justifyContent="space-between" marginBottom={e.surface === 'terminal' ? 0 : 'xs'}>
-                <Text weight="semibold" color="subtle">
+                {/* The terminal draws no sizes: the name stands out by colour, the count stays quiet. */}
+                <Text weight="semibold" bold={e.surface === 'terminal'} color={e.surface === 'terminal' ? undefined : 'subtle'}>
                   {section.title}
                 </Text>
                 <Text size="caption" dimColor tabular>

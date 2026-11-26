@@ -165,8 +165,10 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await $.session.start({ cwd: '/src/wt/x', surface, isInteractive: true })
 
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect(await ui.find({ type: 'Text', text: surface === 'desktop' ? /^1 of 1 done$/ : /^Progress/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: surface === 'desktop' ? /^1 of 1 done$/ : /^━+\s+1 of 1 done$/ })).toBeTruthy()
     if (surface === 'desktop') expect(await ui.find({ type: 'Svg' })).toBeTruthy()
+    // The terminal's bar is one line of text, not the surface's taller Progress.
+    if (surface === 'terminal') expect(await ui.find({ type: 'Progress' })).toBeFalsy()
     await ui.input({ key: 'todo-add-0', text: 'A2' })
     expect(files.get(PATH)).toBe('## Alpha\n- [x] A1\n- [ ] A2\n')
     expect(await ui.find({ key: 'todo-add-1' })).toBeTruthy()
