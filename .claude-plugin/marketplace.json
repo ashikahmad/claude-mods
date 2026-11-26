@@ -1,0 +1,7 @@
+{
+  "name": "claude-mods",
+  "owner": { "name": "Ashik Uddin Ahmad" },
+  "plugins": [
+    { "name": "todo-pane", "source": "./todo-pane" }
+  ]
+}
