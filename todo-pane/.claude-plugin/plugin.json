@@ -1,6 +1,6 @@
 {
   "name": "todo-pane",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "A ToDo checklist per repo and branch (or per folder without git), kept as markdown in ~/Documents/ClaudeToDos and shown in a side pane",
   "types": "./types/index.d.ts"
 }
