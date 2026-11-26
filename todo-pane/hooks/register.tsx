@@ -9,25 +9,31 @@ import type { TodoItem, TodoState, TodoView } from '../types'
 //   - [ ] to do         - [*] current (one at a time)
 //   - [/] half-done     - [x] done
 //
-// Order is priority. A trailing `abc1234..` (started) or `abc1234..def5678`
-// (done) names the commits an item covers. Lines indented under an item are
-// its notes. The pane polls the file, so edits from anywhere show up.
+// Order is priority. `## Name` headings group the items under them. A trailing
+// `abc1234..` (started) or `abc1234..def5678` (done) names the commits an item
+// covers. Lines indented under an item are its notes. The pane polls the file,
+// so edits from anywhere show up.
 
 const PANE = 'todo'
 const TITLE = 'ToDo'
 const FOLDER = 'Documents/ClaudeToDos'
 const POLL_MS = 2000
 
-const view = atom({ plugin: 'todo-pane', key: 'view' } as const, { items: [] } as TodoView, {
-  shape: 'view-1',
+const view = atom({ plugin: 'todo-pane', key: 'view' } as const, { groups: [], items: [] } as TodoView, {
+  shape: 'view-2',
 })
 
 const ITEM = /^- \[([ xX*/])\] ?(.*)$/
+const GROUP = /^##\s+(.*?)\s*$/
 const COMMITS = /\s+`([0-9a-f]{7,40}\.\.(?:[0-9a-f]{7,40})?|[0-9a-f]{7,40})`$/
 const GLYPH: Record<TodoState, string> = { ' ': '⬜', '*': '▶️', '/': '⏸️', x: '✅' }
 
 type Place = { path: string; repo: string; branch: string; top: string; head: string }
-type Doc = { preamble: string[]; items: TodoItem[] }
+/**
+ * `groups` in file order; each item names its own (undefined: above the first heading).
+ * `intros` keeps lines between a heading and its first item.
+ */
+type Doc = { preamble: string[]; groups: string[]; intros: Record<string, string[]>; items: TodoItem[] }
 
 // -----------------------------------------------------------------------------
 // Markdown
@@ -35,10 +41,23 @@ type Doc = { preamble: string[]; items: TodoItem[] }
 
 function parse(text: string): Doc {
   const preamble: string[] = []
+  const groups: string[] = []
+  const intros: Record<string, string[]> = {}
   const items: TodoItem[] = []
+  let group: string | undefined
+  let started = false
   for (const line of text.replace(/\n+$/, '').split('\n')) {
+    const heading = GROUP.exec(line)
+    if (heading) {
+      group = heading[1]
+      if (!groups.includes(group)) groups.push(group)
+      intros[group] ??= []
+      started = true
+      continue
+    }
     const found = ITEM.exec(line)
     if (found) {
+      started = true
       const state = (found[1] === 'X' ? 'x' : found[1]) as TodoState
       const commits = COMMITS.exec(found[2])
       items.push({
@@ -46,9 +65,12 @@ function parse(text: string): Doc {
         text: commits ? found[2].slice(0, commits.index) : found[2],
         commits: commits?.[1],
         notes: [],
+        group,
       })
-    } else if (items.length > 0) {
+    } else if (items.length > 0 && items[items.length - 1].group === group) {
       items[items.length - 1].notes.push(line)
+    } else if (started && group !== undefined) {
+      intros[group].push(line)
     } else {
       preamble.push(line)
     }
@@ -57,16 +79,44 @@ function parse(text: string): Doc {
   for (const item of items) {
     while (item.notes.length > 0 && item.notes[item.notes.length - 1].trim() === '') item.notes.pop()
   }
-  return { preamble, items }
+  for (const name of groups) trimBlanks(intros[name])
+  return { preamble, groups, intros, items }
+}
+
+function trimBlanks(lines: string[]) {
+  while (lines.length > 0 && lines[0].trim() === '') lines.shift()
+  while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop()
+}
+
+/** Keeps the items in group order (ungrouped first), each group's own order as it is. */
+function sortByGroup(doc: Doc) {
+  const rank = (item: TodoItem) => (item.group === undefined ? -1 : doc.groups.indexOf(item.group))
+  doc.items = doc.items.map((item, i) => [item, i] as const)
+    .sort(([a, i], [b, j]) => rank(a) - rank(b) || i - j)
+    .map(([item]) => item)
+}
+
+/** The group a `#word` names: the first whose name starts with it, else contains it. */
+function findGroup(doc: Doc, word: string): string | undefined {
+  const w = word.toLowerCase()
+  return doc.groups.find(g => g.toLowerCase().startsWith(w)) ?? doc.groups.find(g => g.toLowerCase().includes(w))
 }
 
 function format(doc: Doc): string {
   const lines = [...doc.preamble]
   while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop()
   if (lines.length > 0) lines.push('')
-  for (const item of doc.items) {
+  const write = (item: TodoItem) => {
     lines.push(`- [${item.state}] ${item.text}${item.commits ? ` \`${item.commits}\`` : ''}`)
     lines.push(...item.notes)
+  }
+  doc.items.filter(item => item.group === undefined).forEach(write)
+  for (const group of doc.groups) {
+    if (lines.length > 0 && lines[lines.length - 1] !== '') lines.push('')
+    lines.push(`## ${group}`)
+    const intro = doc.intros[group] ?? []
+    if (intro.length > 0) lines.push('', ...intro, '')
+    doc.items.filter(item => item.group === group).forEach(write)
   }
   return lines.join('\n') + '\n'
 }
@@ -77,7 +127,7 @@ function header(place: Place): string[] {
     '',
     `Worktree: ${place.top}`,
     'States: `[ ]` to do · `[*]` current · `[/]` half-done · `[x]` done. Order is priority.',
-    'A trailing `abc1234..def5678` names the commits an item covers.',
+    'A trailing `abc1234..def5678` names the commits an item covers. `## Name` headings group items.',
   ]
 }
 
@@ -120,7 +170,7 @@ async function refresh($: EngineInterface, force = false): Promise<Place | undef
   try {
     const place = await locate($)
     if (!place) {
-      await update($, view, () => ({ items: [], error: 'Not in a git repository.' }))
+      await update($, view, () => ({ groups: [], items: [], error: 'Not in a git repository.' }))
       return undefined
     }
     const exists = await $.fs.exists(place.path)
@@ -128,8 +178,14 @@ async function refresh($: EngineInterface, force = false): Promise<Place | undef
     if (!force && place.path === lastPath && mtime === lastMtime) return place
     lastPath = place.path
     lastMtime = mtime
-    const items = exists ? parse(await $.fs.read(place.path)).items : []
-    await update($, view, () => ({ path: place.path, repo: place.repo, branch: place.branch, items }))
+    const doc = exists ? parse(await $.fs.read(place.path)) : undefined
+    await update($, view, () => ({
+      path: place.path,
+      repo: place.repo,
+      branch: place.branch,
+      groups: doc?.groups ?? [],
+      items: doc?.items ?? [],
+    }))
     return place
   } catch (error) {
     await update($, view, old => ({ ...old, error: String(error) }))
@@ -142,9 +198,12 @@ async function change($: EngineInterface, edit: (doc: Doc, place: Place) => stri
   const place = await locate($)
   if (!place) return 'Not in a git repository.'
   const exists = await $.fs.exists(place.path)
-  const doc = exists ? parse(await $.fs.read(place.path)) : { preamble: header(place), items: [] }
+  const doc: Doc = exists
+    ? parse(await $.fs.read(place.path))
+    : { preamble: header(place), groups: [], intros: {}, items: [] }
   const problem = edit(doc, place)
   if (problem) return problem
+  sortByGroup(doc)
   await $.fs.write(place.path, format(doc))
   await refresh($, true)
   return ''
@@ -168,10 +227,11 @@ const NEXT: Record<TodoState, TodoState> = { ' ': '*', '*': 'x', '/': '*', x: ' 
 
 const USAGE = [
   '/todo                     open the pane',
-  '/todo add <text>          add at the end (add! puts it on top)',
+  '/todo add [#group] <text> add at the end of a group, the last one by default (add! puts it on top)',
+  '/todo group <name>        add a group',
   '/todo start <n>           make it current (the current one becomes half-done)',
   '/todo half|done|reset <n> set its state',
-  '/todo mv <n> <to>         move it (priority)',
+  '/todo mv <n> <to>|#group  move it to a place (priority) or to the end of a group',
   '/todo edit <n> <text>     rename it',
   '/todo rm <n>              remove it',
   '/todo open | path         open the file, or show where it is',
@@ -193,12 +253,26 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
       return 'ToDo pane opened.'
     case 'add':
     case 'add!': {
-      if (!text) return 'Usage: /todo add <text>'
+      const named = rest[0]?.startsWith('#') ? rest[0].slice(1) : undefined
+      const body = named !== undefined ? text.slice(rest[0].length).trim() : text
+      if (!body) return 'Usage: /todo add [#group] <text>'
+      let into: string | undefined
       const said = await change($, doc => {
-        const item: TodoItem = { state: ' ', text, notes: [] }
+        into = named !== undefined ? findGroup(doc, named) : doc.groups[doc.groups.length - 1]
+        if (named !== undefined && !into) return `No group "${named}". Groups: ${doc.groups.join(', ') || 'none'}.`
+        const item: TodoItem = { state: ' ', text: body, notes: [], group: into }
         verb === 'add!' ? doc.items.unshift(item) : doc.items.push(item)
       })
-      return said || `Added: ${text}`
+      return said || `Added${into ? ` to ${into}` : ''}: ${body}`
+    }
+    case 'group': {
+      if (!text) return 'Usage: /todo group <name>'
+      const said = await change($, doc => {
+        if (doc.groups.includes(text)) return `There is a group "${text}" already.`
+        doc.groups.push(text)
+        doc.intros[text] = []
+      })
+      return said || `Added group: ${text}`
     }
     case 'start':
     case 'half':
@@ -214,10 +288,20 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
     case 'mv': {
       const said = await change($, doc => {
         const from = index(rest[0], doc)
+        if (from < 0) return 'Usage: /todo mv <n> <to>|#group'
+        if (rest[1]?.startsWith('#')) {
+          const group = findGroup(doc, rest[1].slice(1))
+          if (!group) return `No group "${rest[1].slice(1)}". Groups: ${doc.groups.join(', ') || 'none'}.`
+          const [item] = doc.items.splice(from, 1)
+          doc.items.push({ ...item, group })
+          return
+        }
         const to = index(rest[1], doc)
-        if (from < 0 || to < 0) return 'Usage: /todo mv <n> <to>'
+        if (to < 0) return 'Usage: /todo mv <n> <to>|#group'
         const [item] = doc.items.splice(from, 1)
-        doc.items.splice(to, 0, item)
+        // It joins the group of the item whose place it takes.
+        const target = doc.items[Math.min(to, doc.items.length - 1)]
+        doc.items.splice(to, 0, { ...item, group: target ? target.group : item.group })
       })
       return said || `Moved ${rest[0]} to ${rest[1]}.`
     }
@@ -254,6 +338,16 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
   }
 }
 
+/** The pane's sections: ungrouped items (if any), then each group, items numbered as in the file. */
+function sections(current: TodoView): { title?: string; rows: { item: TodoItem; i: number }[] }[] {
+  const rows = current.items.map((item, i) => ({ item, i }))
+  const loose = rows.filter(row => row.item.group === undefined)
+  return [
+    ...(loose.length > 0 ? [{ rows: loose }] : []),
+    ...current.groups.map(title => ({ title, rows: rows.filter(row => row.item.group === title) })),
+  ]
+}
+
 // -----------------------------------------------------------------------------
 // Hooks
 // -----------------------------------------------------------------------------
@@ -286,7 +380,7 @@ export const register: Register = on => {
           scope: 'session' as const,
           text: [
             `The user keeps a ToDo list for this repo and branch at ${current.path} (markdown, shown in a side pane).`,
-            'States: `- [ ]` to do, `- [*]` current (at most one), `- [/]` half-done, `- [x]` done. Order is priority.',
+            'States: `- [ ]` to do, `- [*]` current (at most one), `- [/]` half-done, `- [x]` done. Order is priority; `## Name` headings group the items under them.',
             'A trailing `abc1234..` or `abc1234..def5678` names the commits an item covers; lines indented under an item are its notes.',
             'Read it when the user asks about their tasks or progress. Edit it only when the user asks you to add, change, tick or reorder items; keep the format and everything you do not change as it is.',
           ].join('\n'),
@@ -322,25 +416,35 @@ export const register: Register = on => {
         {current.path && current.items.length === 0 && (
           <Text dimColor>No items yet. /todo add &lt;text&gt;</Text>
         )}
-        <Box flexDirection="column" marginTop={1}>
-          {current.items.map((item, i) => (
-            // Two columns, as a bulleted list: the checkbox, then the text, whose wrapped lines
-            // stay clear of the checkbox.
-            <Box key={`todo-row-${i}`} flexDirection="row">
-              <Box width={3} flexShrink={0}>
-                <Button key={`todo-${i}`} plain onPress={press(i)}>
-                  {GLYPH[item.state]}
-                </Button>
-              </Box>
-              <Box flexGrow={1} flexShrink={1}>
-                <Text dimColor={item.state === 'x'} bold={item.state === '*'}>
-                  {`${i + 1}. ${item.text}`}
-                  {item.commits && <Text dimColor>{` ${item.commits}`}</Text>}
+        {sections(current).map(section => (
+          <Box key={`todo-group-${section.title ?? ''}`} flexDirection="column" marginTop={1}>
+            {section.title !== undefined && (
+              <Text bold>
+                {section.title}{' '}
+                <Text dimColor>
+                  {section.rows.filter(row => row.item.state === 'x').length}/{section.rows.length}
                 </Text>
+              </Text>
+            )}
+            {section.rows.map(({ item, i }) => (
+              // Two columns, as a bulleted list: the checkbox, then the text, whose wrapped
+              // lines stay clear of the checkbox.
+              <Box key={`todo-row-${i}`} flexDirection="row">
+                <Box width={3} flexShrink={0}>
+                  <Button key={`todo-${i}`} plain onPress={press(i)}>
+                    {GLYPH[item.state]}
+                  </Button>
+                </Box>
+                <Box flexGrow={1} flexShrink={1}>
+                  <Text dimColor={item.state === 'x'} bold={item.state === '*'}>
+                    {`${i + 1}. ${item.text}`}
+                    {item.commits && <Text dimColor>{` ${item.commits}`}</Text>}
+                  </Text>
+                </Box>
               </Box>
-            </Box>
-          ))}
-        </Box>
+            ))}
+          </Box>
+        ))}
         {current.path && (
           <Box marginTop={1}>
             <Button key="todo-open" onPress={async () => void (await runCommand($, 'open'))}>

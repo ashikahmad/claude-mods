@@ -15,14 +15,15 @@ name becomes `__`; every worktree of a repo shares its folder).
 - [x] done item  `abc1234..def5678`
 ```
 
-- Order is priority. Lines indented under an item are its notes.
+- Order is priority. `## Name` headings group the items under them. Lines indented under an item are its notes.
 - Starting an item records HEAD; finishing it records the commit range it covers.
 - Press an item's box in the pane: to do → current → done. The pane follows edits made anywhere and
   follows branch switches.
 - Claude is told where the list is, reads it when asked about progress and edits it when asked.
 
-Commands: `/todo` (open the pane), `/todo add <text>` (`add!` for the top),
-`/todo start|half|done|reset <n>`, `/todo mv <n> <to>`, `/todo edit <n> <text>`,
+Commands: `/todo` (open the pane), `/todo add [#group] <text>` (`add!` for the top; the last group
+by default), `/todo group <name>`, `/todo start|half|done|reset <n>`, `/todo mv <n> <to>|#group`,
+`/todo edit <n> <text>`,
 `/todo rm <n>`, `/todo open`, `/todo path`.
 
 ## Install

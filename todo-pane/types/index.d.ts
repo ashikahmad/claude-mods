@@ -8,6 +8,8 @@ export type TodoItem = {
   commits?: string
   /** Lines under the item, as written. */
   notes: string[]
+  /** The `## heading` it sits under; undefined above the first one. */
+  group?: string
 }
 
 export type TodoView = {
@@ -15,6 +17,9 @@ export type TodoView = {
   path?: string
   repo?: string
   branch?: string
+  /** The `## headings`, in file order, empty ones included. */
+  groups: string[]
+  /** Every item in file order; its index + 1 is the number commands use. */
   items: TodoItem[]
   error?: string
 }

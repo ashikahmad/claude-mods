@@ -36,7 +36,7 @@ function fakeHost(on: any, files: Map<string, string>, head: { sha: string }) {
   })
   on('command.register', () => ({ value: { command: 'todo' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('clock.every', () => ({ value: { cancel() {} } }))
+  on('clock.every', () => ({ value: {} }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('command.run', () => ({ text: '' }))
 }
@@ -88,5 +88,68 @@ test('the pane lists the items, and a press advances one', async ($, on) => {
   expect((await ui.find({ type: 'Text', text: /One/ }))?.text).toBe('1. One')
   await ui.press({ key: 'todo-0' })
   expect(files.get(PATH)).toBe('- [*] One `ddddddd..`\n- [x] Two\n')
+  await ui.unmount()
+})
+
+test('groups: headings round-trip, add and mv find a group by a word', async ($, on) => {
+  const files = new Map([[
+    PATH,
+    [
+      '# List',
+      '',
+      '- [ ] Loose',
+      '',
+      '## Review of the parser',
+      '',
+      'Why this group exists.',
+      '',
+      '- [ ] Parser one',
+      '  a note',
+      '',
+      '## Docs',
+      '- [x] Docs one',
+      '',
+    ].join('\n'),
+  ]])
+  fakeHost(on, files, { sha: 'eeeeeee' })
+  await $.session.start({ cwd: '/src/wt/x', surface: 'terminal', isInteractive: true })
+
+  await $.command.run({ command: 'todo', args: 'add #parser Parser two' })
+  await $.command.run({ command: 'todo', args: 'add Docs two' })
+  await $.command.run({ command: 'todo', args: 'group Later' })
+  await $.command.run({ command: 'todo', args: 'mv 1 #later' })
+  await $.command.run({ command: 'todo', args: 'mv 4 2' })
+
+  expect(files.get(PATH)).toBe(
+    [
+      '# List',
+      '',
+      '## Review of the parser',
+      '',
+      'Why this group exists.',
+      '',
+      '- [ ] Parser one',
+      '  a note',
+      '- [ ] Docs two',
+      '- [ ] Parser two',
+      '',
+      '## Docs',
+      '- [x] Docs one',
+      '',
+      '## Later',
+      '- [ ] Loose',
+      '',
+    ].join('\n'),
+  )
+})
+
+test('the pane shows each group with its done count', async ($, on) => {
+  const files = new Map([[PATH, '## Alpha\n- [x] A1\n- [ ] A2\n\n## Beta\n- [ ] B1\n']])
+  fakeHost(on, files, { sha: 'fffffff' })
+  await $.session.start({ cwd: '/src/wt/x', surface: 'terminal', isInteractive: true })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /^Alpha/ }))?.text).toBe('Alpha 1/2')
+  expect((await ui.find({ type: 'Text', text: /B1/ }))?.text).toBe('3. B1')
   await ui.unmount()
 })
