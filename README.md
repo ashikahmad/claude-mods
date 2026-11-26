@@ -17,7 +17,7 @@ name becomes `__`; every worktree of a repo shares its folder).
 
 - Order is priority. Lines indented under an item are its notes.
 - Starting an item records HEAD; finishing it records the commit range it covers.
-- Press a row in the pane: to do → current → done. The pane follows edits made anywhere and
+- Press an item's box in the pane: to do → current → done. The pane follows edits made anywhere and
   follows branch switches.
 - Claude is told where the list is, reads it when asked about progress and edits it when asked.
 

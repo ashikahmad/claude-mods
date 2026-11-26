@@ -85,7 +85,7 @@ test('the pane lists the items, and a press advances one', async ($, on) => {
   await $.session.start({ cwd: '/src/wt/x', surface: 'terminal', isInteractive: true })
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: /One/ }))?.text).toBe(' One')
+  expect((await ui.find({ type: 'Text', text: /One/ }))?.text).toBe('1. One')
   await ui.press({ key: 'todo-0' })
   expect(files.get(PATH)).toBe('- [*] One `ddddddd..`\n- [x] Two\n')
   await ui.unmount()

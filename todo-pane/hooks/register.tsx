@@ -324,19 +324,21 @@ export const register: Register = on => {
         )}
         <Box flexDirection="column" marginTop={1}>
           {current.items.map((item, i) => (
-            <Button key={`todo-${i}`} plain onPress={press(i)}>
-              <Text
-                color={item.state === '*' ? 'claude' : item.state === '/' ? 'warning' : item.state === 'x' ? 'success' : undefined}
-                bold={item.state === '*'}
-              >
-                {GLYPH[item.state]} {i + 1}.
-              </Text>
-              <Text dimColor={item.state === 'x'} bold={item.state === '*'}>
-                {' '}
-                {item.text}
-              </Text>
-              {item.commits && <Text dimColor> {item.commits}</Text>}
-            </Button>
+            // Two columns, as a bulleted list: the checkbox, then the text, whose wrapped lines
+            // stay clear of the checkbox.
+            <Box key={`todo-row-${i}`} flexDirection="row">
+              <Box width={3} flexShrink={0}>
+                <Button key={`todo-${i}`} plain onPress={press(i)}>
+                  {GLYPH[item.state]}
+                </Button>
+              </Box>
+              <Box flexGrow={1} flexShrink={1}>
+                <Text dimColor={item.state === 'x'} bold={item.state === '*'}>
+                  {`${i + 1}. ${item.text}`}
+                  {item.commits && <Text dimColor>{` ${item.commits}`}</Text>}
+                </Text>
+              </Box>
+            </Box>
           ))}
         </Box>
         {current.path && (
@@ -346,7 +348,7 @@ export const register: Register = on => {
             </Button>
           </Box>
         )}
-        <Text dimColor>Press a row: to do → current → done. /todo help</Text>
+        <Text dimColor>Press a box: to do → current → done. /todo help</Text>
       </Box>
     )
   })
