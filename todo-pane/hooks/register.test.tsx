@@ -159,6 +159,19 @@ test('the pane shows each group with its done count', async ($, on) => {
 })
 
 for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface}: the pane says it is the ToDo list, above the repo`, async ($, on) => {
+    fakeHost(on, new Map([[PATH, '- [ ] One\n']]), { sha: '1111111' })
+    await $.session.start({ cwd: '/src/wt/x', surface, isInteractive: true })
+
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const caption = await ui.find({ type: 'Text', text: /^TODO$/ })
+    expect(caption).toBeTruthy()
+    if (surface === 'desktop') expect(caption?.props.size).toBe('title')
+    await ui.unmount()
+  })
+}
+
+for (const surface of ['terminal', 'desktop'] as const) {
   test(`${surface}: the field adds an item and shows a progress bar`, async ($, on) => {
     const files = new Map([[PATH, '## Alpha\n- [x] A1\n']])
     fakeHost(on, files, { sha: '1111111' })

@@ -524,6 +524,17 @@ export const register: Register = on => {
     const nowItem = current.items[now]
     return (
       <Box flexDirection="column" gap="sm">
+        {/* What the pane is: the engine draws no title while it is the only pane. A quiet
+            caption in the terminal; on the desktop the largest text, above the repo's name. */}
+        {e.surface === 'terminal' ? (
+          <Text dimColor bold>
+            TODO
+          </Text>
+        ) : (
+          <Text size="title" weight="bold">
+            TODO
+          </Text>
+        )}
         {/* Header: where the list is, and the file. */}
         {current.repo && (
           <Box flexDirection="row" justifyContent="space-between" alignItems="flex-start">
