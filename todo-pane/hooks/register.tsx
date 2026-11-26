@@ -24,7 +24,7 @@ const view = atom({ plugin: 'todo-pane', key: 'view' } as const, { items: [] } a
 
 const ITEM = /^- \[([ xX*/])\] ?(.*)$/
 const COMMITS = /\s+`([0-9a-f]{7,40}\.\.(?:[0-9a-f]{7,40})?|[0-9a-f]{7,40})`$/
-const GLYPH: Record<TodoState, string> = { ' ': '○', '*': '▶', '/': '◐', x: '✓' }
+const GLYPH: Record<TodoState, string> = { ' ': '⬜', '*': '👉', '/': '🌓', x: '✅' }
 
 type Place = { path: string; repo: string; branch: string; top: string; head: string }
 type Doc = { preamble: string[]; items: TodoItem[] }
