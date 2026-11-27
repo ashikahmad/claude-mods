@@ -539,16 +539,16 @@ export const register: Register = on => {
                 {total > 1 &&
                   (sorting ? (
                     <Button key="todo-sort" variant="primary" onPress={toggleSort}>
-                      Done
+                      ✓ Done
                     </Button>
                   ) : (
                     <Button key="todo-sort" plain dimColor onPress={toggleSort}>
-                      Sort
+                      ⇅ Sort
                     </Button>
                   ))}
                 {!sorting && (
                   <Button key="todo-open" plain dimColor onPress={async () => void (await runCommand($, 'open'))}>
-                    Open file
+                    ↗ Open File
                   </Button>
                 )}
               </Box>
@@ -571,8 +571,9 @@ export const register: Register = on => {
                 NOW
               </Text>
               <Button key="todo-now-done" plain onPress={set(now, () => 'x')}>
-                <Text size="caption" color="success">
-                  ✓ Done
+                {/* A control, not a status: plain words, the accent colour. */}
+                <Text size="caption" color="claude">
+                  ✓ Mark Done
                 </Text>
               </Button>
             </Box>
@@ -632,7 +633,8 @@ export const register: Register = on => {
                     </Button>
                   </Box>
                   <Box flexGrow={1} flexShrink={1} flexDirection="column">
-                    <Text dimColor={isDone || isNow} italic={isNow}>
+                    {/* The current item stays at full strength; only done items fade. */}
+                    <Text dimColor={isDone} weight={isNow ? 'semibold' : undefined}>
                       <Text dimColor tabular>{`${i + 1}. `}</Text>
                       {item.text}
                       {isNow && <Text size="caption" color="claude">{'  in progress'}</Text>}
