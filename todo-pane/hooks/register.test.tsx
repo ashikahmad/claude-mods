@@ -1,4 +1,4 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
 const PATH = '/home/me/Documents/ClaudeToDos/app/feature__x.md'
 
@@ -17,7 +17,13 @@ const PANE = {
 } as const
 
 /** A fake host: HOME, a worktree of repo "app" on branch feature/x, and one file system. */
-function fakeHost(on: any, files: Map<string, string>, head: { sha: string }, where = { cwd: '/src/wt/x', isGit: true }) {
+function fakeHost(
+  on: any,
+  files: Map<string, string>,
+  head: { sha: string },
+  where = { cwd: '/src/wt/x', isGit: true },
+  hasClock = false,
+) {
   on('process.run', (_: any, e: any) => {
     const argv: string[] = e.argv
     if (argv[0] === 'printenv') return { value: { exitCode: 0, stdout: '/home/me\n', stderr: '' } }
@@ -37,7 +43,7 @@ function fakeHost(on: any, files: Map<string, string>, head: { sha: string }, wh
   })
   on('command.register', () => ({ value: { command: 'todo' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('clock.every', () => ({ value: {} }))
+  if (!hasClock) on('clock.every', () => ({ value: {} }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('command.run', () => ({ text: '' }))
 }
@@ -91,6 +97,31 @@ test('the pane lists the items, and a press on a box ticks it and unticks it', a
   expect(files.get(PATH)).toBe('- [x] One\n- [x] Two\n')
   await ui.press({ key: 'todo-1' })
   expect(files.get(PATH)).toBe('- [x] One\n- [ ] Two\n')
+  await ui.unmount()
+})
+
+test('after /clear empties the state, the next poll shows the unchanged file again', async ($, on) => {
+  const files = new Map([[PATH, '- [ ] One\n']])
+  const clock = mock.clock(on)
+  fakeHost(on, files, { sha: 'ddddddd' }, undefined, true)
+  // What a /clear leaves: the session's view back at its start, until the plugin writes it again.
+  let isCleared = false
+  on('state.get', async (_: any, e: any, next: any) => {
+    const held = await next(e)
+    return isCleared && e.key === 'view' ? { ...held, value: { groups: [], items: [] } } : held
+  })
+  on('state.set', (_: any, e: any, next: any) => {
+    if (e.key === 'view') isCleared = false
+    return next(e)
+  })
+  await $.session.start({ cwd: '/src/wt/x', surface: 'terminal', isInteractive: true })
+
+  isCleared = true
+  await clock.advance(2000)
+  expect(isCleared).toBe(false)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /One/ }))?.text).toBe('1. One')
   await ui.unmount()
 })
 

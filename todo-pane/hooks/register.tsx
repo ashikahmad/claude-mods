@@ -205,7 +205,10 @@ async function refresh($: EngineInterface, force = false): Promise<Place | undef
     }
     const exists = await $.fs.exists(place.path)
     const mtime = exists ? (await $.fs.stat(place.path)).mtimeMs : 0
-    if (!force && place.path === lastPath && mtime === lastMtime) return place
+    // A /clear starts the session's state over while the file stays as it was, so an
+    // unchanged file still reloads when the view no longer shows it.
+    const isShown = (await read($, view)).path === place.path
+    if (!force && isShown && place.path === lastPath && mtime === lastMtime) return place
     lastPath = place.path
     lastMtime = mtime
     const doc = exists ? parse(await $.fs.read(place.path)) : undefined
