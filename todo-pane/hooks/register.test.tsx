@@ -274,3 +274,64 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.unmount()
   })
 }
+
+test('clear removes done items: everywhere, in one group, or keeping the last few; an emptied group goes', async ($, on) => {
+  const start = '## A\n- [x] a1\n- [x] a2\n\n## B\n- [x] b1\n- [ ] b2\n- [x] b3\n\n## C\n'
+  const files = new Map([[PATH, start]])
+  fakeHost(on, files, { sha: '7777777' })
+  await $.session.start({ cwd: '/src/wt/x', surface: 'terminal', isInteractive: true })
+
+  await $.command.run({ command: 'todo', args: 'clear #B keep 1' })
+  expect(files.get(PATH)).toBe('## A\n- [x] a1\n- [x] a2\n\n## B\n- [ ] b2\n- [x] b3\n\n## C\n')
+  await $.command.run({ command: 'todo', args: 'clear keep 2' })
+  expect(files.get(PATH)).toBe('## A\n- [x] a2\n\n## B\n- [ ] b2\n- [x] b3\n\n## C\n')
+  await $.command.run({ command: 'todo', args: 'clear' })
+  // A is emptied by the clear and goes; C was empty already and stays.
+  expect(files.get(PATH)).toBe('## B\n- [ ] b2\n\n## C\n')
+})
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface}: Hide Done folds done items; Clear Done asks first`, async ($, on) => {
+    const lines = ['## A', ...[1, 2, 3, 4, 5, 6].map(n => `- [x] d${n}`), '- [ ] open']
+    const files = new Map([[PATH, lines.join('\n') + '\n']])
+    fakeHost(on, files, { sha: '8888888' })
+    await $.session.start({ cwd: '/src/wt/x', surface, isInteractive: true })
+
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await ui.press({ key: 'todo-hide' })
+    expect((await ui.find({ type: 'Text', text: /done hidden/ }))?.text).toBe('6 done hidden')
+    expect(await ui.find({ type: 'Text', text: /d1/ })).toBeFalsy()
+    await ui.press({ key: 'todo-hide' })
+    expect(await ui.find({ type: 'Text', text: /done hidden/ })).toBeFalsy()
+
+    // Nothing goes until an answer.
+    await ui.press({ key: 'todo-clear' })
+    expect(files.get(PATH)).toBe(lines.join('\n') + '\n')
+    await ui.press({ key: 'todo-clear-cancel' })
+    expect(await ui.find({ key: 'todo-clear-all' })).toBeFalsy()
+
+    await ui.press({ key: 'todo-clear' })
+    await ui.press({ key: 'todo-clear-keep' })
+    expect(files.get(PATH)).toBe('## A\n- [x] d2\n- [x] d3\n- [x] d4\n- [x] d5\n- [x] d6\n- [ ] open\n')
+    await ui.press({ key: 'todo-clear' })
+    // Five or fewer: only All and Cancel.
+    expect(await ui.find({ key: 'todo-clear-keep' })).toBeFalsy()
+    await ui.press({ key: 'todo-clear-all' })
+    expect(files.get(PATH)).toBe('## A\n- [ ] open\n')
+    expect(await ui.find({ key: 'todo-clear' })).toBeFalsy()
+    await ui.unmount()
+  })
+}
+
+test('desktop: a group heading clears only its own done items', async ($, on) => {
+  const files = new Map([[PATH, '## A\n- [x] a1\n- [ ] a2\n\n## B\n- [x] b1\n']])
+  fakeHost(on, files, { sha: '9999999' })
+  await $.session.start({ cwd: '/src/wt/x', surface: 'desktop', isInteractive: true })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'todo-clear-group-A' })
+  expect((await ui.find({ type: 'Text', text: /^Clear 1 done in A/ }))?.text).toBe('Clear 1 done in A? This can’t be undone.')
+  await ui.press({ key: 'todo-clear-all' })
+  expect(files.get(PATH)).toBe('## A\n- [ ] a2\n\n## B\n- [x] b1\n')
+  await ui.unmount()
+})

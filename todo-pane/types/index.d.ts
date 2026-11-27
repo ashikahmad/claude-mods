@@ -25,8 +25,11 @@ export type TodoView = {
   error?: string
 }
 
+/** What Clear Done asks about: the whole list, or one group. */
+export type ClearScope = { group?: string }
+
 declare module 'claude-code' {
   interface PluginState {
-    'todo-pane': { view: Shaped<TodoView>; isSorting: boolean }
+    'todo-pane': { view: Shaped<TodoView>; isSorting: boolean; hideDone: boolean; clearing: ClearScope | null }
   }
 }

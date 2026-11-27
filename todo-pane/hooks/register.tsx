@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { TodoItem, TodoState, TodoView } from '../types'
+import type { ClearScope, TodoItem, TodoState, TodoView } from '../types'
 
 // A per-repo, per-branch ToDo list kept as markdown outside the repo:
 // ~/Documents/ClaudeToDos/<repo>/<branch, "/" as "__">.md
@@ -26,6 +26,12 @@ const view = atom({ plugin: 'todo-pane', key: 'view' } as const, { groups: [], i
 })
 /** While on, each row shows ▲ ▼ in place of its other controls. */
 const isSorting = atom({ plugin: 'todo-pane', key: 'isSorting' } as const, false)
+/** While on, done items fold into a "n done hidden" line per group. The file doesn't change. */
+const hideDone = atom({ plugin: 'todo-pane', key: 'hideDone' } as const, false)
+/** The Clear Done question while it is asked: the whole list, or one group. */
+const clearing = atom({ plugin: 'todo-pane', key: 'clearing' } as const, null as ClearScope | null)
+/** How many done items "Keep Last" keeps. */
+const KEEP = 5
 
 const ITEM = /^- \[([ xX*/])\] ?(.*)$/
 const GROUP = /^##\s+(.*?)\s*$/
@@ -268,6 +274,28 @@ function setState(item: TodoItem, state: TodoState, doc: Doc, head: string) {
   item.state = state
 }
 
+/**
+ * Removes done items, in one group or everywhere, keeping the `keep` lowest in the list
+ * (the latest finished, as the list runs). A group emptied by this goes too; a group
+ * that was empty already stays. Returns how many were removed.
+ */
+function clearDone(doc: Doc, group: string | undefined, keep: number): number {
+  const inScope = (item: TodoItem) => item.state === 'x' && (group === undefined || item.group === group)
+  const done = doc.items.filter(inScope)
+  const gone = new Set(done.slice(0, Math.max(0, done.length - keep)))
+  if (gone.size === 0) return 0
+  const had = new Set(doc.items.map(item => item.group))
+  doc.items = doc.items.filter(item => !gone.has(item))
+  const has = new Set(doc.items.map(item => item.group))
+  for (const name of [...doc.groups]) {
+    if (had.has(name) && !has.has(name)) {
+      doc.groups = doc.groups.filter(g => g !== name)
+      delete doc.intros[name]
+    }
+  }
+  return gone.size
+}
+
 /** A press on a box ticks it as a checkbox does: anything open → done, done → to do. */
 const TICK: Record<TodoState, TodoState> = { ' ': 'x', '*': 'x', '/': 'x', x: ' ' }
 
@@ -280,6 +308,7 @@ const USAGE = [
   '/todo mv <n> <to>|#group  move it to a place (priority) or to the end of a group',
   '/todo edit <n> <text>     rename it',
   '/todo rm <n>              remove it',
+  '/todo clear [#group] [keep <n>]  remove done items (a group left empty goes too)',
   '/todo open | path         open the file, or show where it is',
 ].join('\n')
 
@@ -367,6 +396,23 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
         doc.items.splice(i, 1)
       })
       return said || `Removed ${rest[0]}.`
+    }
+    case 'clear': {
+      let removed = 0
+      let scope: string | undefined
+      const said = await change($, doc => {
+        const named = rest.find(word => word.startsWith('#'))
+        if (named) {
+          scope = findGroup(doc, named.slice(1))
+          if (!scope) return `No group "${named.slice(1)}". Groups: ${doc.groups.join(', ') || 'none'}.`
+        }
+        const at = rest.indexOf('keep')
+        const keep = at >= 0 ? Number(rest[at + 1]) : 0
+        if (!Number.isInteger(keep) || keep < 0) return 'Usage: /todo clear [#group] [keep <n>]'
+        removed = clearDone(doc, scope, keep)
+        if (removed === 0) return `Nothing done to clear${scope ? ` in ${scope}` : ''}.`
+      })
+      return said || `Cleared ${removed} done${scope ? ` in ${scope}` : ''}.`
     }
     case 'open': {
       const said = await change($, () => {})
@@ -459,6 +505,20 @@ export const register: Register = on => {
     const sorting = (await read($, isSorting)) && total > 1
     const toggleSort = async () => {
       await update($, isSorting, wasSorting => !wasSorting)
+      await update($, clearing, () => null)
+    }
+    const hiding = await read($, hideDone)
+    const asking = await read($, clearing)
+    const doneIn = (group: string | undefined) =>
+      current.items.filter(item => item.state === 'x' && (group === undefined || item.group === group)).length
+    const ask = (scope: ClearScope) => async () => {
+      await update($, clearing, () => scope)
+    }
+    const clear = (scope: ClearScope, keep: number) => async () => {
+      await update($, clearing, () => null)
+      await change($, doc => {
+        clearDone(doc, scope.group, keep)
+      })
     }
     const move = (i: number, by: -1 | 1) => async () => {
       await change($, doc => {
@@ -536,21 +596,9 @@ export const register: Register = on => {
             </Box>
             {current.path && (
               <Box flexDirection="row" gap="sm" flexShrink={0}>
-                {total > 1 &&
-                  (sorting ? (
-                    <Button key="todo-sort" variant="primary" onPress={toggleSort}>
-                      ✓ Done
-                    </Button>
-                  ) : (
-                    <Button key="todo-sort" plain dimColor onPress={toggleSort}>
-                      ⇅ Sort
-                    </Button>
-                  ))}
-                {!sorting && (
-                  <Button key="todo-open" plain dimColor onPress={async () => void (await runCommand($, 'open'))}>
-                    ↗ Open File
-                  </Button>
-                )}
+                <Button key="todo-open" plain dimColor onPress={async () => void (await runCommand($, 'open'))}>
+                  ↗ Open File
+                </Button>
               </Box>
             )}
           </Box>
@@ -561,7 +609,6 @@ export const register: Register = on => {
           </Text>
         )}
         {current.error && <Text color="error">{current.error}</Text>}
-        {progress}
 
         {/* What is being worked on now. */}
         {nowItem && (
@@ -591,6 +638,56 @@ export const register: Register = on => {
           </Box>
         )}
 
+        {/* How far along, and what to do with the list as a whole. */}
+        {total > 0 && (
+          <Box flexDirection="column" gap="xs">
+            {progress}
+            <Box flexDirection="row" gap="sm" flexWrap="wrap">
+              {sorting && (
+                <Button key="todo-sort" variant="primary" onPress={toggleSort}>
+                  ✓ Done
+                </Button>
+              )}
+              {!sorting && total > 1 && (
+                <Button key="todo-sort" plain dimColor onPress={toggleSort}>
+                  ⇅ Sort
+                </Button>
+              )}
+              {!sorting && done > 0 && (
+                <Button key="todo-hide" plain dimColor onPress={async () => void (await update($, hideDone, was => !was))}>
+                  {hiding ? '◉ Show Done' : '◌ Hide Done'}
+                </Button>
+              )}
+              {!sorting && done > 0 && (
+                <Button key="todo-clear" plain dimColor onPress={ask({})}>
+                  ✕ Clear Done…
+                </Button>
+              )}
+            </Box>
+            {/* The question, asked in place: nothing is removed without an answer. */}
+            {asking && !sorting && doneIn(asking.group) > 0 && (
+              <Box flexDirection="column" borderStyle="round" paddingX={1} gap="xs">
+                <Text size="caption">
+                  {`Clear ${doneIn(asking.group)} done${asking.group ? ` in ${asking.group}` : ''}? This can’t be undone.`}
+                </Text>
+                <Box flexDirection="row" gap="sm" flexWrap="wrap">
+                  <Button key="todo-clear-all" plain onPress={clear(asking, 0)}>
+                    <Text size="caption" color="error">All</Text>
+                  </Button>
+                  {doneIn(asking.group) > KEEP && (
+                    <Button key="todo-clear-keep" plain onPress={clear(asking, KEEP)}>
+                      <Text size="caption" color="claude">{`Keep Last ${KEEP}`}</Text>
+                    </Button>
+                  )}
+                  <Button key="todo-clear-cancel" plain dimColor onPress={async () => void (await update($, clearing, () => null))}>
+                    <Text size="caption">Cancel</Text>
+                  </Button>
+                </Box>
+              </Box>
+            )}
+          </Box>
+        )}
+
         {current.path && total === 0 && (
           <Text dimColor>No items yet. Add one below.</Text>
         )}
@@ -599,14 +696,28 @@ export const register: Register = on => {
           <Box key={`todo-group-${section.title ?? ''}`} flexDirection="column" marginTop={1}>
             {section.title !== undefined && (
               // A little air under the title where the surface has sub-line spacing.
-              <Box flexDirection="row" justifyContent="space-between" marginBottom={e.surface === 'terminal' ? 0 : 'xs'}>
+              <Box
+                flexDirection="row"
+                justifyContent="space-between"
+                marginBottom={e.surface === 'terminal' ? 0 : 'xs'}
+                hover={canHover ? { scope: `todo-head-${section.title}` } : undefined}
+              >
                 {/* The terminal draws no sizes: the name stands out by colour, the count stays quiet. */}
                 <Text weight="semibold" bold={e.surface === 'terminal'} color={e.surface === 'terminal' ? undefined : 'subtle'}>
                   {section.title}
                 </Text>
-                <Text size="caption" dimColor tabular>
-                  {`${section.rows.filter(row => row.item.state === 'x').length}/${section.rows.length}`}
-                </Text>
+                <Box flexDirection="row" gap="sm" flexShrink={0}>
+                  {canHover && !sorting && doneIn(section.title) > 0 && (
+                    <Box display="none" hover={{ scope: `todo-head-${section.title}`, display: 'flex' }}>
+                      <Button key={`todo-clear-group-${section.title}`} plain onPress={ask({ group: section.title })}>
+                        <Text size="caption" color="claude">✕ Clear Done</Text>
+                      </Button>
+                    </Box>
+                  )}
+                  <Text size="caption" dimColor tabular>
+                    {`${section.rows.filter(row => row.item.state === 'x').length}/${section.rows.length}`}
+                  </Text>
+                </Box>
               </Box>
             )}
             {section.rows.length === 0 && (
@@ -614,7 +725,12 @@ export const register: Register = on => {
                 Empty
               </Text>
             )}
-            {section.rows.map(({ item, i }) => {
+            {hiding && !sorting && section.rows.some(row => row.item.state === 'x') && (
+              <Text size="caption" dimColor italic>
+                {`${section.rows.filter(row => row.item.state === 'x').length} done hidden`}
+              </Text>
+            )}
+            {section.rows.filter(row => !(hiding && !sorting && row.item.state === 'x')).map(({ item, i }) => {
               const isDone = item.state === 'x'
               // The current item is shown in the NOW card; here it only keeps its place.
               const isNow = item.state === '*'
