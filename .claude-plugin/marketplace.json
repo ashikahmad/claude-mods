@@ -1,7 +1,16 @@
 {
   "name": "claude-mods",
-  "owner": { "name": "Ashik Uddin Ahmad" },
+  "owner": {
+    "name": "Ashik Uddin Ahmad"
+  },
   "plugins": [
-    { "name": "todo-pane", "source": "./todo-pane" }
+    {
+      "name": "todo-pane",
+      "source": "./todo-pane"
+    },
+    {
+      "name": "team-pane",
+      "source": "./team-pane"
+    }
   ]
 }

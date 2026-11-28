@@ -1,0 +1,202 @@
+import { expect, test } from 'claude-code/testing'
+
+import { lastLine, parseNotification, pickEmoji, span, TASK_EMOJI } from '../hooks/tasks'
+
+const PANE = {
+  plugin: 'team-pane', component: 'Pane', requestId: 'team',
+  props: { title: 'Team', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
+} as const
+
+const agentInfo = (id: string, description: string, status: string) =>
+  ({ id, description, type: 'general-purpose', status, kind: 'local_agent', taskStatus: status === 'running' ? 'running' : 'completed', label: description, startTime: Date.now(), cwd: '/', tokenCount: 0, tokenSamples: [] }) as any
+
+async function start($: any, on: any, agents: unknown[] = []) {
+  on('command.register', () => ({ value: { command: 'team' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
+  on('agent.list', () => ({ value: agents }))
+  on('session.messages', () => ({ value: [] }))
+  // A background Bash call answers with its task id and where its output goes.
+  on('tool.call', (_: unknown, e: any) => {
+    if (e.tool !== 'Bash') return { result: {}, text: '' }
+    const id = e.description === 'Run the tests' ? 'bt1' : 'bt2'
+    return {
+      result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: id, ...(e.agentId ? { backgroundWakesOwner: true } : {}) },
+      text: `Command running in background with ID: ${id}. Output is being written to: /tmp/x/tasks/${id}.output`,
+    }
+  })
+  on('fs.stat', () => ({ deny: 'not in a test' }))
+}
+
+const texts = async (ui: any) => {
+  const all = (await ui.findAll?.({ type: 'Text' })) as { text?: string }[] | undefined
+  return (all ?? []).map(t => t.text ?? '').join('\n')
+}
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`the lead's background command shows under it with a helper and a timer (${surface})`, async ($, on) => {
+    await start($, on)
+    await $.session.start({ cwd: '/', surface, isInteractive: true })
+    await $.tool.call({ tool: 'Bash', command: 'swift test', description: 'Run the tests', run_in_background: true } as any)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect((await ui.find({ type: 'Text', text: /^Lead$/ }))?.text).toBe('Lead')
+    expect((await ui.find({ type: 'Text', text: /^Run the tests$/ }))?.text).toBe('Run the tests')
+    expect((await ui.find({ type: 'Text', text: /^▶ \d+s$/ }))?.text).toMatch(/^▶ \d+s$/)
+    const helper = await ui.find({ type: 'Text', text: new RegExp(`^(${TASK_EMOJI.join('|')})$`) })
+    expect(helper?.text).toBe(pickEmoji('bt1', new Set()))
+    await ui.unmount()
+  })
+
+  test(`an agent parked on its own command is at work, waiting ⏳ (${surface})`, async ($, on) => {
+    await start($, on, [agentInfo('ag1', 'QA: re-run', 'completed')])
+    await $.session.start({ cwd: '/', surface, isInteractive: true })
+    await $.tool.call({ tool: 'Bash', command: 'xcodebuild test', description: 'UI tests', run_in_background: true, agentId: 'ag1' } as any)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect((await ui.find({ type: 'Text', text: /^AT WORK · 1$/ }))?.text).toBe('AT WORK · 1')
+    expect((await ui.find({ type: 'Text', text: /^⏳/ }))?.text).toMatch(/^⏳ (\d+s|…)$/)
+    expect((await ui.find({ type: 'Text', text: /^UI tests$/ }))?.text).toBe('UI tests')
+    await ui.unmount()
+  })
+
+  test(`the lead's task line is the step in progress in Claude's own list (${surface})`, async ($, on) => {
+    await start($, on)
+    await $.session.start({ cwd: '/', surface, isInteractive: true })
+    await $.tool.call({ tool: 'mcp__ccd_turn__update_plan', items: [{ content: 'Read the code', status: 'completed' }, { content: 'Write the tests', status: 'in_progress' }] } as any)
+    let ui = await $.ui.mount({ ...PANE, surface })
+    expect((await ui.find({ type: 'Text', text: /^Write the tests$/ }))?.text).toBe('Write the tests')
+    await ui.unmount()
+    await $.tool.call({ tool: 'TodoWrite', todos: [{ content: 'Ship it', activeForm: 'Shipping it', status: 'in_progress' }] } as any)
+    ui = await $.ui.mount({ ...PANE, surface })
+    expect((await ui.find({ type: 'Text', text: /^Shipping it$/ }))?.text).toBe('Shipping it')
+    await ui.unmount()
+  })
+
+  test(`hide idle after: 1 hour by default, 24 hours the longest (${surface})`, async ($, on) => {
+    await start($, on)
+    await $.session.start({ cwd: '/', surface, isInteractive: true })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const picker = (await ui.find({ type: 'Select' } as any)) as any
+    expect(picker?.props?.value).toBe('1')
+    expect(picker?.props?.options?.map((o: { value: string }) => o.value)).toEqual(['1', '3', '6', '12', '24'])
+    await $.ui.select({ plugin: 'team-pane', key: 'idle-hours', value: '24' } as any)
+    expect(((await ui.find({ type: 'Select' } as any)) as any)?.props?.value).toBe('24')
+    await ui.unmount()
+  })
+}
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`a notice ends the command: ✓ and its run time (${surface})`, async ($, on) => {
+    await start($, on)
+    await $.session.start({ cwd: '/', surface, isInteractive: true })
+    await $.tool.call({ tool: 'Bash', command: 'swift test', description: 'Run the tests', run_in_background: true } as any)
+    await $.session.append({
+      message: { type: 'user', content: [{ type: 'text', text: '<task-notification><task-id>bt1</task-id><status>completed</status><summary>Background command "swift test" completed (exit code 0)</summary></task-notification>' }] },
+      origin: { kind: 'task-notification' },
+    } as any)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect((await ui.find({ type: 'Text', text: /^✓/ }))?.text).toMatch(/^✓ \d+s$/)
+    await ui.unmount()
+  })
+}
+
+const NOTICE = (id: string, status: string, summary: string) =>
+  `<task-notification>\n<task-id>${id}</task-id>\n<tool-use-id>tu-${id}</tool-use-id>\n<output-file>/tmp/x/tasks/${id}.output</output-file>\n<status>${status}</status>\n<summary>${summary}</summary>\n<usage><duration_ms>252000</duration_ms></usage>\n</task-notification>`
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`a notice delivered into a running turn (the engine's attachment) ends it too (${surface})`, async ($, on) => {
+    await start($, on)
+    await $.session.start({ cwd: '/', surface, isInteractive: true })
+    await $.tool.call({ tool: 'Bash', command: 'swift test', description: 'Run the tests', run_in_background: true } as any)
+    await $.session.append({
+      message: { type: 'attachment', name: 'queued_command', content: [{ type: 'text', text: NOTICE('bt1', 'completed', 'Background command "Run the tests" completed (exit code 0)') }] },
+      origin: { kind: 'engine' }, door: 'attachment',
+    } as any)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    // The notice's own run time: 252 s.
+    expect((await ui.find({ type: 'Text', text: /^✓/ }))?.text).toBe('✓ 4m 12s')
+    await ui.unmount()
+  })
+
+  test(`a stopped command shows ✕ only once TaskStop worked (${surface})`, async ($, on) => {
+    let refuse = true
+    on('tool.call', { tool: 'TaskStop' } as any, () => (refuse ? { result: 'No such task', isError: true, text: 'No such task' } : { result: { message: 'stopped', task_id: 'bt1' }, text: 'stopped' }) as any)
+    await start($, on)
+    await $.session.start({ cwd: '/', surface, isInteractive: true })
+    await $.tool.call({ tool: 'Bash', command: 'npm run dev', description: 'Run the tests', run_in_background: true } as any)
+    await $.tool.call({ tool: 'TaskStop', task_id: 'bt1' } as any).catch(() => undefined)
+    let ui = await $.ui.mount({ ...PANE, surface })
+    expect((await ui.find({ type: 'Text', text: /^✕/ }))?.text).toBeUndefined()
+    await ui.unmount()
+    refuse = false
+    await $.tool.call({ tool: 'TaskStop', task_id: 'bt1' } as any)
+    ui = await $.ui.mount({ ...PANE, surface })
+    expect((await ui.find({ type: 'Text', text: /^✕/ }))?.text).toMatch(/^✕ \d+s$/)
+    await ui.unmount()
+  })
+
+  test(`two commands running at once get different helpers (${surface})`, async ($, on) => {
+    await start($, on)
+    await $.session.start({ cwd: '/', surface, isInteractive: true })
+    await $.tool.call({ tool: 'Bash', command: 'swift test', description: 'Run the tests', run_in_background: true } as any)
+    await $.tool.call({ tool: 'Bash', command: 'npm run dev', description: 'Dev server', run_in_background: true } as any)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const faces = new Set<string>()
+    for (const e of TASK_EMOJI) if ((await ui.find({ type: 'Text', text: new RegExp(`^${e}$`) }))?.text) faces.add(e)
+    expect(faces.size).toBe(2)
+    await ui.unmount()
+  })
+}
+
+test('the status tag wins over words in the command\'s own name', () => {
+  const n = parseNotification([
+    NOTICE('k1', 'completed', 'Background command "Kill stale simulators" completed (exit code 0)'),
+    NOTICE('g1', 'completed', 'Background command "Grep error logs" completed (exit code 0)'),
+    NOTICE('f1', 'failed', 'Background command "make" failed with exit code 2'),
+  ].join('\n'))
+  expect(n.map(x => [x.id, x.status, x.durationMs])).toEqual([['k1', 'completed', 252000], ['g1', 'completed', 252000], ['f1', 'failed', 252000]])
+})
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`each status has its mark and face (${surface})`, async ($, on) => {
+    await start($, on, ['running', 'pending', 'waiting', 'idle', 'completed', 'failed', 'killed'].map((st, i) => agentInfo(`s${i}`, `Agent ${st}`, st)))
+    await $.session.start({ cwd: '/', surface, isInteractive: true })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect((await ui.find({ type: 'Text', text: /^AT WORK · 3$/ }))?.text).toBe('AT WORK · 3')
+    expect((await ui.find({ type: 'Text', text: /^IDLE · 4$/ }))?.text).toBe('IDLE · 4')
+    expect((await ui.find({ type: 'Text', text: /^⋯$/ }))?.text).toBe('⋯')
+    expect((await ui.find({ type: 'Text', text: /^✓ / }))?.text).toMatch(/^✓ /)
+    expect((await ui.find({ type: 'Text', text: /^⌃$/ }))?.text).toBe('⌃')
+    expect((await ui.find({ type: 'Text', text: /^×$/ }))?.text).toBe('×')
+    await ui.unmount()
+  })
+}
+
+test('a notice ends a command: completed, failed, killed; a waiting one is not an end', () => {
+  const n = parseNotification([
+    '<task-notification><task-id>bt1</task-id><tool-use-id>tu1</tool-use-id><status>completed</status><summary>Background command "swift test" completed (exit code 0)</summary></task-notification>',
+    '<task-notification><task-id>bt2</task-id><status>failed</status><summary>Background command "make" failed with exit code 2</summary></task-notification>',
+    '<task-notification><task-id>bt3</task-id><status>killed</status><summary>Background command "npm run dev" was stopped</summary></task-notification>',
+    '<task-notification><task-id>ag1</task-id><summary>Agent "M2" is waiting on its own background work</summary></task-notification>',
+  ].join('\n'))
+  expect(n.map(x => [x.id, x.status])).toEqual([['bt1', 'completed'], ['bt2', 'failed'], ['bt3', 'killed']])
+  expect(n[0]?.toolUseId).toBe('tu1')
+})
+
+test('the last line: colours dropped, a progress bar\'s last frame, blanks skipped', () => {
+  expect(lastLine('Building…\n\x1b[32mTest Suite \'Sync\' passed\x1b[0m\n\n')).toBe("Test Suite 'Sync' passed")
+  expect(lastLine('Downloading 10%\rDownloading 55%\rDownloading 90%')).toBe('Downloading 90%')
+  expect(lastLine('\n  \n')).toBeUndefined()
+})
+
+test('run times read 45s, 4m 12s, 1h 5m', () => {
+  expect(span(45_000)).toBe('45s')
+  expect(span(252_000)).toBe('4m 12s')
+  expect(span(3_900_000)).toBe('1h 5m')
+})
+
+test('each command keeps its helper; one on screen already is skipped', () => {
+  const first = pickEmoji('bt1', new Set())
+  expect(pickEmoji('bt1', new Set())).toBe(first)
+  expect(pickEmoji('bt1', new Set([first]))).not.toBe(first)
+  expect(TASK_EMOJI).toHaveLength(17)
+})

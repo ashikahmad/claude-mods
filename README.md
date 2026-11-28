@@ -35,18 +35,42 @@ by default), `/todo group <name>`, `/todo start|half|done|reset <n>`, `/todo mv 
 `/todo edit <n> <text>`,
 `/todo rm <n>`, `/todo open`, `/todo path`.
 
+## team-pane
+
+A Team pane that shows who is working in the session, as small pixel characters: the lead (the
+main chat), each subagent and teammate, and the background commands each of them started.
+
+- **Lead** is always on top, with a crown: ▶ and how long the current turn has run, or ☾ and when
+  the last one ended. Its task line is the step in progress in Claude's own task list, else the
+  current item of [todo-pane](#todo-pane) when that is installed, else the last thing asked.
+- Each agent shows the engine's own status. **AT WORK**: ▶ running (how long), ⋯ pending,
+  ⏳ waiting on something of its own (asleep, for how long). **IDLE**, most recent first:
+  ☾ idle (a teammate between messages), ✓ completed, ✕ failed (⌃ ⌃ eyes) or killed (× × eyes).
+- **Background commands** sit under the agent that started them as little helpers
+  (🤡 👻 👽 👾 🤖 🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮), each with a timer and the last line of its
+  output, or how long it has been quiet. A finished one shows ✓ or ✕ with its run time for five
+  minutes.
+- **Hide idle after** (1 hour by default, up to 24 hours) hides agents idle longer than that,
+  except those with a command still running. Anything idle for a day is forgotten.
+- The pane opens when a session starts; `/team` opens it again.
+
+The output line reads the file Claude Code writes each background command's output to. That file
+is not part of the mod API, so a later Claude Code version may leave the line out.
+
 ## Install
 
 At the prompt of a terminal session:
 
 ```
 /plugin install todo-pane --marketplace ashikahmad/claude-mods
+/plugin install team-pane --marketplace ashikahmad/claude-mods
 ```
 
 From a shell:
 
 ```
 claude plugin install todo-pane --marketplace ashikahmad/claude-mods
+claude plugin install team-pane --marketplace ashikahmad/claude-mods
 ```
 
 A mod installed from a terminal at the user scope also loads in the desktop app's Code tab sessions.
