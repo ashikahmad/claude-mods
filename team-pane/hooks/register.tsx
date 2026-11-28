@@ -590,8 +590,9 @@ export const register: Register = on => {
             : tail?.line ? `↳ ${tail.line}` : undefined
       return (
         <Box key={`job-${t.id}`} flexDirection="column" width={width}>
-          <Box flexDirection="row" gap={1} width={width}>
-            <Box flexShrink={0}><Text>{t.emoji}</Text></Box>
+          <Box flexDirection="row" gap={1} alignItems="center" width={width}>
+            {/* A step up from the text beside it, so the helper reads clearly (the terminal has one size). */}
+            <Box flexShrink={0}><Text size="heading">{t.emoji}</Text></Box>
             <Box flexShrink={0}><Text size="caption" dimColor>{timer}</Text></Box>
             <Box flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden">
               <Text size="caption" dimColor={!running} wrap="truncate-end">{clip(t.label, width)}</Text>
