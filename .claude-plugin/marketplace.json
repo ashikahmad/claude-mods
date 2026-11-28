@@ -11,6 +11,10 @@
     {
       "name": "team-pane",
       "source": "./team-pane"
+    },
+    {
+      "name": "progress-band",
+      "source": "./progress-band"
     }
   ]
 }

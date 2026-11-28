@@ -58,6 +58,39 @@ main chat), each subagent and teammate, and the background commands each of them
 The output line reads the file Claude Code writes each background command's output to. That file
 is not part of the mod API, so a later Claude Code version may leave the line out.
 
+## progress-band
+
+A two-line progress band above the prompt for long-running work: a title and summary, then up
+to four bars.
+
+```
+🧪 UI tests · feature/x  (2/4 done · 412 passed · 3 failed · 18m)
+S1 ██████████ 100/100 ✓   S2 ██████████ 98/98 ✓   S3 ██████▌░░░ 61/94 ✗2   S4 ████░░░░░░ 40/97 ✗1
+```
+
+- It reads three kinds of folder, and says which one at the end of the title line, dimmed:
+  - **session**: `<config>/progress/sessions/<session id>/`, this session's own work, its subagents'
+    and its background commands'. Claude and each agent are told the path; it goes when the session ends.
+  - **a watched folder**, shown by its name: any folder a tool writes its own progress into.
+    `/progress watch <folder>` adds one for this session; the **Always watch** setting, for every session.
+  - **central**: `<config>/progress`, the account's, seen by every session.
+
+  `<config>` is `$CLAUDE_CONFIG_DIR` when that is set, else `~/.claude`. With several live, it shows
+  the session's first, then watched folders, then central (`session · +1` says one more is live).
+- A file is either a **spec** (`title`, `summary`, `state`, `bars`, …), rewritten as the work moves
+  on, or a **watcher** (`{"command": [argv]}`) whose output is the spec, run every second while live.
+- Asleep, it does not poll: it looks at session start, each prompt, after each tool call and at each
+  turn's end. A spec updated in the last 5 minutes keeps it live; after that it hides again.
+- `/progress` says what is shown and from where. `/progress show [session | central | <folder>]` pins
+  a source for this session (no argument: automatic again); `/progress hide` hides the current run
+  until a new one starts; `/progress watch <folder>` / `unwatch <folder>`.
+- In the terminal the bars are block characters; in the desktop app, thin drawn bars with the passed
+  and failed shares.
+- Its skill tells Claude the file format, so Claude can drive the band for builds and test runs.
+
+**A watcher runs a command.** Anything that can write a `.json` file into the progress folder can
+make the band run a command every second, as you. Keep those folders, and any you watch, yours alone.
+
 ## Install
 
 At the prompt of a terminal session:
@@ -65,6 +98,7 @@ At the prompt of a terminal session:
 ```
 /plugin install todo-pane --marketplace ashikahmad/claude-mods
 /plugin install team-pane --marketplace ashikahmad/claude-mods
+/plugin install progress-band --marketplace ashikahmad/claude-mods
 ```
 
 From a shell:
@@ -72,6 +106,7 @@ From a shell:
 ```
 claude plugin install todo-pane --marketplace ashikahmad/claude-mods
 claude plugin install team-pane --marketplace ashikahmad/claude-mods
+claude plugin install progress-band --marketplace ashikahmad/claude-mods
 ```
 
 A mod installed from a terminal at the user scope also loads in the desktop app's Code tab sessions.
