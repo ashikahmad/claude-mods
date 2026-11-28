@@ -1,6 +1,6 @@
 {
   "name": "progress-band",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Two-line progress band above the prompt: this session's work, folders you watch, or the account's, from small JSON files",
   "types": "./types/index.d.ts",
   "userConfig": {

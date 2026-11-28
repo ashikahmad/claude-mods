@@ -148,9 +148,10 @@ function wake($: EngineInterface) {
 
 // What Claude and each agent are told: where this session's progress goes.
 const folderNote = () =>
-  `Progress band: this session's progress folder is ${sessionDir} (create it if missing). ` +
-  `Write progress for work done in or for this session there, as the progress-band skill describes; ` +
-  `use ${central} only for progress every session should see.`
+  `Progress band: this session's progress folder is ${sessionDir}. ` +
+  `Only when work runs for minutes and has countable progress (a test run, a build, a batch) ` +
+  `write a spec there, as the progress-band skill describes; skip it for short tasks. ` +
+  `Use ${central} only when every session should see it.`
 
 export const register: Register = (on, options) => {
   configured = String((options as { folders?: unknown } | undefined)?.folders ?? '')
