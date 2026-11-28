@@ -265,7 +265,7 @@ export const register: Register = (on, options) => {
     }
 
     const els = $.ui.resolve(e)
-    const { Box, Text } = els
+    const { Box, Text, Button } = els
     // Not every surface draws SVG (the terminal does not): those keep the block bars.
     const Svg = 'Svg' in els ? els.Svg : undefined
     // The terminal draws its bars with block characters; the other surfaces draw them.
@@ -357,6 +357,13 @@ export const register: Register = (on, options) => {
           <Box flexShrink={0}>
             <Text dimColor>{(current.others ?? 0) > 0 ? `${current.label ?? ''} · +${current.others}` : (current.label ?? '')}</Text>
           </Box>
+          {/* A plain muted ✕ on the desktop (the terminal has its [-]): hides this run
+              until a new one starts, as /progress hide does. */}
+          {!isTerminal && (
+            <Box flexShrink={0}>
+              <Button key="progress-hide" plain dimColor label="✕" onPress={() => void update($, hiddenKey, () => keyOf(current))} />
+            </Box>
+          )}
         </Box>
         {bars.length > 0 && (
           <Box flexDirection="row" gap={gap}>

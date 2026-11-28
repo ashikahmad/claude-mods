@@ -110,3 +110,16 @@ test("Claude's system prompt names this session's folder", async ($, on) => {
   const note = r.sections.find(s => s.id === 'progress-band:folder')
   expect(note?.text).toContain(SESSION)
 })
+
+test('the desktop band has a close control that hides the run; the terminal has none of its own', async ($, on) => {
+  folders(on, { [SESSION]: { 'tests.json': spec('Unit tests') } })
+  await start($)
+  const term = await band($, 'terminal')
+  expect(await term.find({ type: 'Button', key: 'progress-hide' } as any)).toBeUndefined()
+  await term.unmount()
+  const ui = await band($, 'desktop')
+  expect((await ui.find({ type: 'Button', key: 'progress-hide' } as any))?.props).toMatchObject({ plain: true, dimColor: true, label: '✕' })
+  await ui.press({ key: 'progress-hide' } as any)
+  expect((await ui.find({ type: 'Text', text: /Unit tests/ }))?.text).toBeUndefined()
+  await ui.unmount()
+})

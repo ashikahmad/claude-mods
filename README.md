@@ -88,6 +88,8 @@ S1 ██████████ 100/100 ✓   S2 █████████�
 - `/progress` says what is shown and from where. `/progress show [session | central | <folder>]` pins
   a source for this session (no argument: automatic again); `/progress hide` hides the current run
   until a new one starts; `/progress watch <folder>` / `unwatch <folder>`.
+- The desktop band has a muted ✕, and the terminal its [-]: both hide the current run, as
+  `/progress hide` does.
 - In the terminal the bars are block characters; in the desktop app, thin drawn bars with the passed
   and failed shares.
 - Its skill tells Claude the file format, so Claude can drive the band for builds and test runs.
