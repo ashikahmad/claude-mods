@@ -33,8 +33,9 @@ test('the pane draws idle and remembered teammates', async ($, on) => {
   })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  const t = await ui.find({ type: 'Text', text: /IDLE/ })
-  expect(t?.text).toContain('IDLE')
+  // Both ended: they sit under CLOSED, not IDLE.
+  const t = await ui.find({ type: 'Text', text: /CLOSED/ })
+  expect(t?.text).toContain('CLOSED')
   await ui.unmount()
 })
 
@@ -60,7 +61,7 @@ test('teammates come from the session history, with roles from the task line', a
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   // Waiting on its own background work: at work, ⏳; the finished one is idle.
   expect((await ui.find({ type: 'Text', text: /AT WORK · 1/ }))?.text).toBeTruthy()
-  expect((await ui.find({ type: 'Text', text: /IDLE · 1/ }))?.text).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /CLOSED · 1/ }))?.text).toBeTruthy()
   expect((await ui.find({ type: 'Text', text: /Mobile developer/ }))?.text).toBeTruthy()
   expect((await ui.find({ type: 'Text', text: /^⏳/ }))?.text).toBeTruthy()
   expect((await ui.find({ type: 'Text', text: /^QA$/ }))?.text).toBe('QA')

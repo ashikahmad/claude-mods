@@ -550,7 +550,10 @@ export const register: Register = on => {
     )
     // Everything is sized from the pane's width: the character takes 6 cells and
     // a gap, the text column gets the rest, and every line is clipped to it.
-    const cols = Math.max(24, e.props.bodyColumns ?? 48)
+    // In the terminal the body runs to the screen's edge: keep one column free on
+    // the right, and a row free under the pane's tabs.
+    const isTerminal = e.surface === 'terminal'
+    const cols = Math.max(24, (e.props.bodyColumns ?? 48) - (isTerminal ? 1 : 0))
     const width = Math.max(16, cols - 7)
     // Most recent first: last activity seen, else the order they were started in.
     const byRecent = (a: { id: string }, b: { id: string }) =>
@@ -571,6 +574,11 @@ export const register: Register = on => {
       return now - since < hours * HOUR
     })
     const hidden = idleAll.length - resting.length
+    // IDLE: between turns, until a message wakes it. CLOSED: ended (completed,
+    // failed, killed), though a message may still revive one.
+    const isClosed = (s: string) => s === 'completed' || s === 'failed' || s === 'killed'
+    const idle = resting.filter(a => !isClosed(a.status))
+    const closed = resting.filter(a => isClosed(a.status))
 
     // A command under its agent: its helper, its timer, its name, and below it
     // the last line of its output.
@@ -681,16 +689,22 @@ export const register: Register = on => {
 
     // The whole list is drawn; the pane scrolls it (wheel, trackpad, arrows).
     return (
-      <Box flexDirection="column" gap={1}>
+      <Box flexDirection="column" gap={1} paddingTop={isTerminal ? 1 : 0} width={cols}>
         {leadCard}
         {atWork.length > 0 && <Text size="caption" weight="semibold" dimColor>AT WORK · {atWork.length}</Text>}
         {atWork.map(row)}
-        {resting.length > 0 && (
+        {idle.length > 0 && (
           <Box marginTop={atWork.length > 0 ? 1 : 0}>
-            <Text size="caption" weight="semibold" dimColor>IDLE · {resting.length}</Text>
+            <Text size="caption" weight="semibold" dimColor>IDLE · {idle.length}</Text>
           </Box>
         )}
-        {resting.map(row)}
+        {idle.map(row)}
+        {closed.length > 0 && (
+          <Box marginTop={atWork.length + idle.length > 0 ? 1 : 0}>
+            <Text size="caption" weight="semibold" dimColor>CLOSED · {closed.length}</Text>
+          </Box>
+        )}
+        {closed.map(row)}
         {agents.length === 0 && <Text size="caption" dimColor>Teammates show up here when the lead hands out work.</Text>}
         <Box flexDirection="column" marginTop={1} width={cols}>
           <Select
@@ -700,7 +714,7 @@ export const register: Register = on => {
             options={choices}
             onSelect={v => void update($, idleHours, () => Number(v))}
           />
-          {hidden > 0 && <Text size="caption" dimColor>{hidden} idle longer than that not shown</Text>}
+          {hidden > 0 && <Text size="caption" dimColor>{hidden} idle or closed longer than that not shown</Text>}
         </Box>
       </Box>
     )

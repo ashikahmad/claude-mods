@@ -161,7 +161,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await $.session.start({ cwd: '/', surface, isInteractive: true })
     const ui = await $.ui.mount({ ...PANE, surface })
     expect((await ui.find({ type: 'Text', text: /^AT WORK · 3$/ }))?.text).toBe('AT WORK · 3')
-    expect((await ui.find({ type: 'Text', text: /^IDLE · 4$/ }))?.text).toBe('IDLE · 4')
+    expect((await ui.find({ type: 'Text', text: /^IDLE · 1$/ }))?.text).toBe('IDLE · 1')
+    expect((await ui.find({ type: 'Text', text: /^CLOSED · 3$/ }))?.text).toBe('CLOSED · 3')
     expect((await ui.find({ type: 'Text', text: /^⋯$/ }))?.text).toBe('⋯')
     expect((await ui.find({ type: 'Text', text: /^✓ / }))?.text).toMatch(/^✓ /)
     expect((await ui.find({ type: 'Text', text: /^⌃$/ }))?.text).toBe('⌃')
@@ -187,6 +188,16 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.unmount()
   })
 }
+
+test('in the terminal: a free row under the tabs and a free column on the right', async ($, on) => {
+  await start($, on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const root = (await ui.find({ type: 'Box' } as any)) as any
+  expect(root?.props?.paddingTop).toBe(1)
+  expect(root?.props?.width).toBe(PANE.props.bodyColumns - 1)
+  await ui.unmount()
+})
 
 test('a notice ends a command: completed, failed, killed; a waiting one is not an end', () => {
   const n = parseNotification([
