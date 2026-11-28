@@ -1,8 +1,51 @@
 # claude-mods
 
-Personal Claude Code mods.
+Small mods for [Claude Code](https://code.claude.com): panes and bands that sit beside the chat and
+show what is going on. They run in the terminal and in the Claude desktop app's Code tab.
+
+| Mod | What it adds |
+| --- | --- |
+| [**todo-pane**](#todo-pane) | A ToDo checklist for each repo and branch, kept as plain markdown outside the repo. |
+| [**team-pane**](#team-pane) | Who is working in the session: the main chat, each subagent and teammate, and their background commands. |
+| [**progress-band**](#progress-band) | A two-line progress band above the prompt for builds, test runs and other long work. |
+
+The screenshots show a made-up demo project.
+
+Each mod is a Claude Code plugin with a hooks module (a "mod"): it draws with Claude Code's own
+UI elements and reads only what it needs, as the notes under each one say.
+
+## Install
+
+The mods need a recent Claude Code (2.1.330 or later). At the prompt of a terminal session:
+
+```
+/plugin install todo-pane --marketplace ashikahmad/claude-mods
+/plugin install team-pane --marketplace ashikahmad/claude-mods
+/plugin install progress-band --marketplace ashikahmad/claude-mods
+```
+
+Or from a shell:
+
+```
+claude plugin install todo-pane --marketplace ashikahmad/claude-mods
+```
+
+Install only the ones you want. A mod installed at the user scope from a terminal also loads in the
+desktop app's Code tab. In the desktop app itself, where `/plugin` does not run: click **+** next to
+the prompt box, then **Plugins**, **Add marketplace** with `ashikahmad/claude-mods`, then **Add plugin**.
+
+To update: `claude plugin marketplace update claude-mods`, then `claude plugin update <mod>@claude-mods`,
+and restart the session (or run `/reload-plugins`). To remove one: `claude plugin uninstall <mod>@claude-mods`.
 
 ## todo-pane
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/todo-pane-desktop.png" alt="todo-pane in the Claude desktop app"></td>
+    <td><img src="docs/screenshots/todo-pane-terminal.png" alt="todo-pane in the terminal"></td>
+  </tr>
+  <tr><td align="center">Desktop app</td><td align="center">Terminal</td></tr>
+</table>
 
 A ToDo checklist for each repo and branch, shown in a pane beside the chat. The list is plain
 markdown kept outside the repo, at `~/Documents/ClaudeToDos/<repo>/<branch>.md` (`/` in a branch
@@ -20,7 +63,7 @@ with no branch and no commit ranges.
 - Order is priority. `## Name` headings group the items under them. Lines indented under an item are its notes.
 - Starting an item records HEAD; finishing it records the commit range it covers.
 - Click an item's box to tick it done (or back to to do). In the desktop app, hover a row for
-  ▶ Start to make it current; the NOW card at the top has ✓ Done. The pane follows edits made
+  ▶ Start to make it current; the NOW card at the top shows its number and has ✓ Done. The pane follows edits made
   anywhere and follows branch switches.
 - **Sort** in the pane's header turns on sort mode: ▲ ▼ move a task one place, and at a group's
   edge into the next group (empty ones too). **Done** turns it off.
@@ -36,6 +79,14 @@ by default), `/todo group <name>`, `/todo start|half|done|reset <n>`, `/todo mv 
 `/todo rm <n>`, `/todo open`, `/todo path`.
 
 ## team-pane
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/team-pane-desktop.png" alt="team-pane in the Claude desktop app"></td>
+    <td><img src="docs/screenshots/team-pane-terminal.png" alt="team-pane in the terminal"></td>
+  </tr>
+  <tr><td align="center">Desktop app</td><td align="center">Terminal</td></tr>
+</table>
 
 A Team pane that shows who is working in the session, as small pixel characters: the lead (the
 main chat), each subagent and teammate, and the background commands each of them started.
@@ -64,13 +115,11 @@ is not part of the mod API, so a later Claude Code version may leave the line ou
 
 ## progress-band
 
+<p><img src="docs/screenshots/progress-band-desktop.png" alt="progress-band in the Claude desktop app"></p>
+<p><img src="docs/screenshots/progress-band-terminal.png" alt="progress-band in the terminal"></p>
+
 A two-line progress band above the prompt for long-running work: a title and summary, then up
 to four bars.
-
-```
-🧪 UI tests · feature/x  (2/4 done · 412 passed · 3 failed · 18m)
-S1 ██████████ 100/100 ✓   S2 ██████████ 98/98 ✓   S3 ██████▌░░░ 61/94 ✗2   S4 ████░░░░░░ 40/97 ✗1
-```
 
 - It reads three kinds of folder, and says which one at the end of the title line, dimmed:
   - **session**: `<config>/progress/sessions/<session id>/`, this session's own work, its subagents'
@@ -97,27 +146,16 @@ S1 ██████████ 100/100 ✓   S2 █████████�
 **A watcher runs a command.** Anything that can write a `.json` file into the progress folder can
 make the band run a command every second, as you. Keep those folders, and any you watch, yours alone.
 
-## Install
+## Privacy and safety
 
-At the prompt of a terminal session:
+- The mods run on your machine, inside Claude Code, and send nothing anywhere.
+- **todo-pane** reads and writes only its lists under `~/Documents/ClaudeToDos/`, and runs `git` in
+  the session's folder to find the repo and branch.
+- **team-pane** reads the session's own agents and messages, and the output files of the session's
+  background commands.
+- **progress-band** reads its progress folders. A **watcher** file in one of them makes it run a
+  command every second while live, as you: keep those folders yours alone.
 
-```
-/plugin install todo-pane --marketplace ashikahmad/claude-mods
-/plugin install team-pane --marketplace ashikahmad/claude-mods
-/plugin install progress-band --marketplace ashikahmad/claude-mods
-```
+## License
 
-From a shell:
-
-```
-claude plugin install todo-pane --marketplace ashikahmad/claude-mods
-claude plugin install team-pane --marketplace ashikahmad/claude-mods
-claude plugin install progress-band --marketplace ashikahmad/claude-mods
-```
-
-A mod installed from a terminal at the user scope also loads in the desktop app's Code tab sessions.
-In the desktop app, where `/plugin` does not run: click + next to the prompt box, then Plugins,
-Add marketplace with `ashikahmad/claude-mods`, then Add plugin.
-
-This repository is private: the machine needs a git credential for github.com first (an SSH key,
-or `gh auth login` then `gh auth setup-git`); the install never prompts for one.
+[MIT](LICENSE)

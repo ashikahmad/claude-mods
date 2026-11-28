@@ -226,7 +226,8 @@ test('desktop widget: a glance at the current and next item, no buttons', async 
   await $.session.start({ cwd: '/src/wt/x', surface: 'desktop', isInteractive: true })
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, placement: 'widget' } })
-  expect((await ui.find({ type: 'Text', text: /Now/ }))?.text).toBe('▶️ Now')
+  // The current item carries its number, as the list and the /todo commands give it.
+  expect((await ui.find({ type: 'Text', text: /Now/ }))?.text).toBe('▶️ 2. Now')
   expect((await ui.find({ type: 'Text', text: /^Next/ }))?.text).toBe('Next: Later')
   expect(await ui.find({ type: 'Button' })).toBeFalsy()
   await ui.unmount()

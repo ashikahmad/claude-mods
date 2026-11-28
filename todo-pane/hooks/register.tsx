@@ -569,7 +569,7 @@ export const register: Register = on => {
           {current.error && <Text color="error">{current.error}</Text>}
           {nowItem ? (
             <Text weight="semibold">
-              {mark('*')} {nowItem.text}
+              {mark('*')} <Text dimColor tabular>{`${now + 1}. `}</Text>{nowItem.text}
             </Text>
           ) : (
             <Text dimColor>Nothing in progress</Text>
@@ -627,7 +627,11 @@ export const register: Register = on => {
                 </Text>
               </Button>
             </Box>
-            <Text weight="semibold">{nowItem.text}</Text>
+            {/* Its number, as the list and the /todo commands give it. */}
+            <Text weight="semibold">
+              <Text dimColor tabular>{`${now + 1}. `}</Text>
+              {nowItem.text}
+            </Text>
             {firstNote(nowItem) && (
               <Text size="caption" dimColor wrap="truncate-end">
                 {firstNote(nowItem)}

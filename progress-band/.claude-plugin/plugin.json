@@ -10,5 +10,6 @@
       "description": "Folders to watch for progress in every session, separated by commas (~ is home)",
       "default": ""
     }
-  }
+  },
+  "license": "MIT"
 }
