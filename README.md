@@ -13,8 +13,8 @@ outside the repo; Claude can read and update it too. [More about todo-pane →](
 
 <table>
   <tr>
-    <td><img src="docs/screenshots/todo-pane-desktop.png" alt="todo-pane in the Claude desktop app"></td>
-    <td><img src="docs/screenshots/todo-pane-terminal.png" alt="todo-pane in the terminal"></td>
+    <td align="center"><img height="420" src="docs/screenshots/todo-pane-desktop.png" alt="todo-pane in the Claude desktop app"></td>
+    <td align="center"><img height="420" src="docs/screenshots/todo-pane-terminal.png" alt="todo-pane in the terminal"></td>
   </tr>
   <tr><td align="center">Desktop app</td><td align="center">Terminal</td></tr>
 </table>
@@ -26,8 +26,8 @@ commands they started, with what each is doing now. [More about team-pane →](d
 
 <table>
   <tr>
-    <td><img src="docs/screenshots/team-pane-desktop.png" alt="team-pane in the Claude desktop app"></td>
-    <td><img src="docs/screenshots/team-pane-terminal.png" alt="team-pane in the terminal"></td>
+    <td align="center"><img height="360" src="docs/screenshots/team-pane-desktop.png" alt="team-pane in the Claude desktop app"></td>
+    <td align="center"><img height="360" src="docs/screenshots/team-pane-terminal.png" alt="team-pane in the terminal"></td>
   </tr>
   <tr><td align="center">Desktop app</td><td align="center">Terminal</td></tr>
 </table>
@@ -37,8 +37,8 @@ commands they started, with what each is doing now. [More about team-pane →](d
 A two-line progress band above the prompt for builds, test runs and other long work, fed by a
 small JSON file that Claude or any tool can write. [More about progress-band →](docs/progress-band.md)
 
-<p><img src="docs/screenshots/progress-band-desktop.png" alt="progress-band in the Claude desktop app"></p>
-<p><img src="docs/screenshots/progress-band-terminal.png" alt="progress-band in the terminal"></p>
+<p><img width="100%" src="docs/screenshots/progress-band-desktop.png" alt="progress-band in the Claude desktop app"></p>
+<p><img width="100%" src="docs/screenshots/progress-band-terminal.png" alt="progress-band in the terminal"></p>
 
 ## Install
 
