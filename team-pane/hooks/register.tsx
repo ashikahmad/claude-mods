@@ -668,7 +668,7 @@ export const register: Register = (on, options) => {
         {/* Clipped in the terminal only: on the desktop the title button is pulled back into the gap beside the character. */}
         <Box flexDirection="column" width={width} flexShrink={1} overflow={isTerminal ? 'hidden' : undefined}>
           <Box flexDirection="row" gap={1} alignItems="flex-start" width={width}>
-            <Box flexGrow={1} flexShrink={1} minWidth={0} overflow={isTerminal ? 'hidden' : undefined} flexDirection="row" flexWrap="wrap" alignItems="flex-start" columnGap={2}>
+            <Box flexGrow={1} flexShrink={1} minWidth={0} overflow={isTerminal ? 'hidden' : undefined} flexDirection="row" flexWrap="wrap" alignItems="flex-start" columnGap={isTerminal ? 2 : 1}>
               {(() => {
                 // In the terminal the title opens that agent's thread in the main view
                 // (the lead's goes back to the main conversation). Elsewhere there is no
