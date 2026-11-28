@@ -17,7 +17,7 @@ main chat), each subagent and teammate, and the background commands each of them
   | `▂▅▅▂` | Explorer | finding things (`Explore` agents) |
   | `▀█▀▀` | Planner | plans, approaches, trade-offs (`Plan` agents) |
   | `▗▀▀▖` | Code reviewer | reviewing a change or a PR |
-  | `◯╲` | QA | tests, coverage, verifying |
+  | `╲ ◔╼ ╱` | QA | tests, coverage, verifying |
   | `▚  ▞` | Debugger | crashes, failures, root causes |
   | `▄██▄▄` | Developer | building, adding, refactoring |
   | `─╋─` | Prototyper | spikes, proofs of concept, experiments |

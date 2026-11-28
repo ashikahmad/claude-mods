@@ -19,14 +19,15 @@ export function bodyColor(n: number): string {
   return `#${f(0)}${f(8)}${f(4)}`
 }
 
-// Each hat is 5 cells; the 6th holds the sleeping z. Keyed by kind (see roles.ts);
+// Each hat is 5 cells, the 6th holding the sleeping z; QA's is 6, its z in the 7th. Keyed by kind (see roles.ts);
 // General wears none. Every hat has colour enough to show on a dark background.
 const HATS: Record<string, { hat: Span[]; eye?: string }> = {
   Lead: { hat: [{ t: ' ' }, { t: '▙▟▙▟', fg: '#E0A800' }] },
   Explorer: { hat: [{ t: ' ' }, { t: '▂▅▅▂', fg: '#BA7517' }] },
   Planner: { hat: [{ t: ' ' }, { t: '▀█▀▀', fg: '#7A93AD' }] },
   'Code reviewer': { hat: [{ t: ' ' }, { t: '▗▀▀▖', fg: '#9B59B6' }], eye: '◘' },
-  QA: { hat: [{ t: '   ' }, { t: '◯╲', fg: '#27AE60' }] },
+  // A magnifier between two raised arms: 6 cells, as wide as the face, its z one past.
+  QA: { hat: [{ t: '╲', fg: '#5C8F5C' }, { t: ' ◔╼ ', fg: '#27AE60' }, { t: '╱', fg: '#5C8F5C' }] },
   Debugger: { hat: [{ t: ' ' }, { t: '▚  ▞', fg: '#5FA83A' }] },
   Developer: { hat: [{ t: '▄██▄▄', fg: '#2F8CFF' }] },
   Prototyper: { hat: [{ t: ' ' }, { t: '─╋─', fg: '#E24B4A' }, { t: ' ' }] },

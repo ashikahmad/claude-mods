@@ -655,8 +655,9 @@ export const register: Register = (on, options) => {
     // One teammate: its character, its role and timer, its task, what it does now,
     // and the commands it started.
     const card = (key: string, p: { role: string; kind: string; body: string; n: number; mood: Mood; status: string; task: string; current?: Action; lastAt?: number; model?: string }) => (
-      <Box key={key} flexDirection="row" alignItems="flex-start" gap={1} width={cols}>
-        <Box flexDirection="column" width={6} flexShrink={0} alignSelf="flex-start">
+      <Box key={key} flexDirection="row" alignItems="flex-start" width={cols}>
+        {/* 6 cells of character and a free one: a 6-cell hat (QA's) puts its sleeping z there. */}
+        <Box flexDirection="column" width={7} flexShrink={0} alignSelf="flex-start">
           {mascot(p.kind, p.body, beat(frame, p.n, p.mood !== 'working' ? 4 : p.lastAt !== undefined && now - p.lastAt < 15000 ? 1 : 3), p.mood).map((r, i) => (
             <Box key={"m" + i} flexDirection="row">
               {r.map((sp, j) => (
