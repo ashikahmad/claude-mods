@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { Action, Activity, Collapsed, History, HistoryEntry, Lead, Roster, Seen, Task, Tasks } from '../types'
+import type { Action, Activity, Collapsed, History, Peek, HistoryEntry, Lead, Roster, Seen, Task, Tasks } from '../types'
 import { LEAD_BODY, bodyColor, mascot, type Mood } from './mascot'
 import { TASK_EMOJI, isOlderThan, lastLine, parseNotification, pickEmoji, span } from './tasks'
 
@@ -20,6 +20,10 @@ const seen = atom({ plugin: 'team-pane', key: 'seen' } as const, {} as Seen, { s
 const tasks = atom({ plugin: 'team-pane', key: 'tasks' } as const, {} as Tasks, { shape: 'tasks-1' })
 const lead = atom({ plugin: 'team-pane', key: 'lead' } as const, { isTurnRunning: false } as Lead)
 const collapsed = atom({ plugin: 'team-pane', key: 'collapsed' } as const, {} as Collapsed)
+// Off the terminal there is no main view to switch: a tap opens a peek at the agent's
+// latest replies and actions in its card instead.
+const peek = atom({ plugin: 'team-pane', key: 'peek' } as const, null as Peek | null)
+const PEEK_ROWS = 4
 // Hide agents closed for longer than this many hours (24 at most: older ones are forgotten).
 const idleHours = atom({ plugin: 'team-pane', key: 'idleHours' } as const, 1)
 const tick = atom({ plugin: 'team-pane', key: 'tick' } as const, 0)
@@ -257,6 +261,24 @@ function currentStep(owner: string): string | undefined {
   return s ? (s.active || s.text) : undefined
 }
 
+// The agent's latest replies (💬) and actions (↳), newest last, from its own rows.
+async function fetchPeek($: any, id: string) {
+  try {
+    const rows = await $.session.messages({ agentId: id, last: 40 })
+    const items: string[] = []
+    for (const m of (Array.isArray(rows) ? rows : []) as any[]) {
+      if (m.role !== 'assistant') continue
+      const text = typeof m.text === 'string' ? m.text.replace(/\s+/g, ' ').trim() : ''
+      if (text) items.push(`💬 ${text}`)
+      for (const u of (m.toolUses ?? []) as any[]) items.push(`↳ ${describe(String(u.tool), (u.input ?? {}) as Record<string, unknown>)}`)
+    }
+    const lines = items.slice(-PEEK_ROWS)
+    await update($, peek, p => (p?.id === id ? { id, lines } : p))
+  } catch (err) {
+    await safe(update($, peek, p => (p?.id === id ? { id, lines: [], error: 'Its messages are not available here.' } : p)))
+  }
+}
+
 // Forget what has been idle or finished for a day; finished commands after an hour.
 async function prune($: any, now: number) {
   const old = (at: number | undefined) => isOlderThan(at, now, FORGET_MS)
@@ -369,6 +391,8 @@ export const register: Register = on => {
         const now = Date.now()
         if (beat % 96 === 1) void readHistory($)
         await safe(refreshTails($, await read($, tasks)))
+        const open = await read($, peek).catch(() => null)
+        if (open) await safe(fetchPeek($, open.id))
         if (beat % 48 === 1) await safe(prune($, now))
         await update($, seen, all => {
           let changed = false
@@ -503,6 +527,9 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Select, Button } = $.ui.resolve(e)
+    // Whose transcript the main view shows: an agent's id, or none for the main one.
+    const viewing = (e.props as { view?: { agentId?: string } }).view?.agentId
+    const opened = await read($, peek)
     // The pane gave up the keyboard: the picker cannot be open.
     if (!e.props.isFocused) pickerFocused = false
     try {
@@ -510,6 +537,7 @@ export const register: Register = on => {
     const all = await read($, activity)
     const members = await read($, roster)
     const listed = await $.agent.list()
+    const listedIds = new Set(listed.map(a => a.id))
     const remembered = await read($, seen)
     const hist = await read($, history)
     const now = Date.now()
@@ -649,7 +677,45 @@ export const register: Register = on => {
         <Box flexDirection="column" width={width} flexShrink={1} overflow="hidden">
           <Box flexDirection="row" gap={1} alignItems="flex-start" width={width}>
             <Box flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden">
-              <Text weight="semibold" wrap="wrap">{clip(p.role, Math.max(6, (width - p.status.length - 1) * 2))}</Text>
+              {(() => {
+                // In the terminal the title opens that agent's thread in the main view
+                // (the lead's goes back to the main conversation). Elsewhere there is no
+                // main view: it opens a peek at the agent's latest lines in its card.
+                // An agent the app no longer lists has no thread to open.
+                const title = clip(p.role, Math.max(6, (width - p.status.length - 1) * 2))
+                const isLead = key === LEAD
+                if (!isTerminal) {
+                  if (isLead) return <Text weight="semibold" wrap="wrap">{title}</Text>
+                  const isOpen = opened?.id === key
+                  return (
+                    <Button key={`open-${key}`} plain onPress={async () => {
+                      await update($, peek, () => (isOpen ? null : { id: key, lines: [] }))
+                      if (!isOpen) await fetchPeek($, key)
+                    }}>
+                      <Text weight="semibold" wrap="wrap">{title}</Text>
+                      <Text color="#8E8E93" weight="regular">{isOpen ? '  ▽' : '  ▷'}</Text>
+                    </Button>
+                  )
+                }
+                const canOpen = isLead || listedIds.has(key)
+                // Marked only while an agent's thread is in view; the main one is the usual.
+                const isViewed = !isLead && viewing === key
+                const text = (
+                  <Text weight="semibold" wrap="wrap">
+                    {title}
+                    {isViewed ? <Text dimColor weight="regular">{'  viewing'}</Text> : ''}
+                  </Text>
+                )
+                if (!canOpen) return text
+                return (
+                  <Button key={`open-${key}`} plain onPress={async () => {
+                    const r = (await $.ui.view(isLead ? {} : { agentId: key }).catch((err: unknown) => ({ deny: String(err) }))) as { deny?: string }
+                    if (r?.deny) $.ui.toast(`Can't open that thread: ${r.deny}`)
+                  }}>
+                    {text}
+                  </Button>
+                )
+              })()}
             </Box>
             <Box flexShrink={0}>
               <Text size="caption" dimColor>{p.status}</Text>
@@ -662,6 +728,13 @@ export const register: Register = on => {
             </Text>
           )}
           {(jobsOf.get(key) ?? []).map(jobRow)}
+          {!isTerminal && opened?.id === key && (
+            <Box flexDirection="column" marginTop={1} paddingLeft={1} width={width}>
+              {opened.error || opened.lines.length === 0
+                ? <Text size="caption" dimColor>{opened.error ?? 'Nothing from it yet.'}</Text>
+                : opened.lines.map((l, i) => <Text key={`peek-${i}`} size="caption" dimColor wrap="wrap" maxLines={3}>{l}</Text>)}
+            </Box>
+          )}
         </Box>
       </Box>
     )

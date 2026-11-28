@@ -10,12 +10,12 @@ const PANE = {
 const agentInfo = (id: string, description: string, status: string) =>
   ({ id, description, type: 'general-purpose', status, kind: 'local_agent', taskStatus: status === 'running' ? 'running' : 'completed', label: description, startTime: Date.now(), cwd: '/', tokenCount: 0, tokenSamples: [] }) as any
 
-async function start($: any, on: any, agents: unknown[] = []) {
+async function start($: any, on: any, agents: unknown[] = [], messages: (e: any) => unknown[] = () => []) {
   on('command.register', () => ({ value: { command: 'team' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
   on('agent.list', () => ({ value: agents }))
-  on('session.messages', () => ({ value: [] }))
+  on('session.messages', (_: unknown, e: any) => ({ value: messages(e) }) as any)
   // A background Bash call answers with its task id and where its output goes.
   on('tool.call', (_: unknown, e: any) => {
     if (e.tool !== 'Bash') return { result: {}, text: '' }
@@ -214,6 +214,60 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.unmount()
   })
 }
+
+test("in the terminal a title opens that agent's thread; the lead's goes back to the main one", async ($, on) => {
+  const views: unknown[] = []
+  on('ui.view', (_: unknown, e: any) => (views.push(e), { value: {} }) as any)
+  await start($, on, [agentInfo('ag1', 'QA: re-run', 'running')])
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'open-ag1' } as any)
+  await ui.press({ key: 'open-lead' } as any)
+  expect(views.map((v: any) => v.agentId)).toEqual(['ag1', undefined])
+  await ui.unmount()
+})
+
+test('in the terminal the agent whose thread is in view is marked', async ($, on) => {
+  await start($, on, [agentInfo('ag1', 'QA: re-run', 'running')])
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, view: { agentId: 'ag1' } } } as any)
+  expect((await ui.find({ type: 'Text', text: /viewing/ }))?.text).toContain('viewing')
+  await ui.unmount()
+  const main = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await main.find({ type: 'Text', text: /viewing/ }))?.text).toBeUndefined()
+  await main.unmount()
+})
+
+test("on the desktop a title opens a peek at the agent's latest lines, and closes it again", async ($, on) => {
+  const views: unknown[] = []
+  on('ui.view', (_: unknown, e: any) => (views.push(e), { value: {} }) as any)
+  await start($, on, [agentInfo('ag1', 'QA: re-run', 'running')], e => e.agentId === 'ag1'
+    ? [
+        { role: 'user', text: 'the brief', toolUses: [] },
+        { role: 'assistant', text: 'Looking at the sync tests first.', toolUses: [{ tool_use_id: 't1', tool: 'Read', input: { file_path: '/x/SyncTests.swift' } }] },
+        { role: 'assistant', text: 'Two tests fail on the outbox retry.', toolUses: [] },
+      ]
+    : [])
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /outbox retry/ }))?.text).toBeUndefined()
+  await ui.press({ key: 'open-ag1' } as any)
+  expect((await ui.find({ type: 'Text', text: /^💬 Two tests fail on the outbox retry\.$/ }))?.text).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /^↳ Reading SyncTests\.swift$/ }))?.text).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /the brief/ }))?.text).toBeUndefined()
+  expect(views).toHaveLength(0)
+  await ui.press({ key: 'open-ag1' } as any)
+  expect((await ui.find({ type: 'Text', text: /outbox retry/ }))?.text).toBeUndefined()
+  await ui.unmount()
+})
+
+test("on the desktop the lead's title is plain: the main conversation is already there", async ($, on) => {
+  await start($, on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Button', key: 'open-lead' } as any)).toBeUndefined()
+  await ui.unmount()
+})
 
 test('a notice ends a command: completed, failed, killed; a waiting one is not an end', () => {
   const n = parseNotification([
