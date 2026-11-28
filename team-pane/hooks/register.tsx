@@ -3,7 +3,7 @@ import type { Register } from 'claude-code'
 
 import type { Action, Activity, Collapsed, History, Peek, HistoryEntry, Lead, Roster, Seen, Task, Tasks } from '../types'
 import { LEAD_BODY, bodyColor, mascot, type Mood } from './mascot'
-import { TASK_EMOJI, isOlderThan, lastLine, parseNotification, pickEmoji, span } from './tasks'
+import { TASK_EMOJI, isOlderThan, lastLine, parseNotification, pickEmoji, shortModel, span } from './tasks'
 
 const PANE = 'team'
 const KEEP = 3
@@ -401,8 +401,9 @@ export const register: Register = on => {
           for (const a of agents) {
             const was = all[a.id]
             const idleSince = isLive(a.status) ? undefined : (was?.idleSince ?? now)
-            if (!was || was.status !== a.status || was.description !== a.description) changed = true
-            merged[a.id] = { description: a.description, type: a.type, status: a.status, firstAt: was?.firstAt ?? now, idleSince }
+            const model = a.model ?? was?.model
+            if (!was || was.status !== a.status || was.description !== a.description || was.model !== model) changed = true
+            merged[a.id] = { description: a.description, type: a.type, status: a.status, firstAt: was?.firstAt ?? now, idleSince, model }
           }
           // Gone from the engine's list while we thought it was working: it ended.
           for (const [id, one] of Object.entries(all)) {
@@ -432,7 +433,7 @@ export const register: Register = on => {
     if (agentId) {
       await safe(update($, roster, all => ({
         ...all,
-        [agentId]: { role: roleFrom(e.prompt, e.subagentType), task: taskFrom(e.prompt), description: e.description, type: e.subagentType, at: Date.now() },
+        [agentId]: { role: roleFrom(e.prompt, e.subagentType), task: taskFrom(e.prompt), description: e.description, type: e.subagentType, at: Date.now(), model: ('model' in started ? started.model : undefined) ?? e.model },
       })))
     }
     return started
@@ -539,6 +540,8 @@ export const register: Register = on => {
     const members = await read($, roster)
     const listed = await $.agent.list()
     const listedIds = new Set(listed.map(a => a.id))
+    const listedModel = new Map(listed.map(a => [a.id, a.model] as const))
+    const leadModel = await $.session.model().catch(() => undefined)
     const remembered = await read($, seen)
     const hist = await read($, history)
     const now = Date.now()
@@ -664,7 +667,7 @@ export const register: Register = on => {
 
     // One teammate: its character, its role and timer, its task, what it does now,
     // and the commands it started.
-    const card = (key: string, p: { role: string; body: string; n: number; mood: Mood; status: string; task: string; current?: Action; lastAt?: number }) => (
+    const card = (key: string, p: { role: string; body: string; n: number; mood: Mood; status: string; task: string; current?: Action; lastAt?: number; model?: string }) => (
       <Box key={key} flexDirection="row" alignItems="flex-start" gap={1} width={cols}>
         <Box flexDirection="column" width={6} flexShrink={0} alignSelf="flex-start">
           {mascot(p.role, p.body, beat(frame, p.n, p.mood !== 'working' ? 4 : p.lastAt !== undefined && now - p.lastAt < 15000 ? 1 : 3), p.mood).map((r, i) => (
@@ -684,6 +687,8 @@ export const register: Register = on => {
                 // main view: it opens a peek at the agent's latest lines in its card.
                 // An agent the app no longer lists has no thread to open.
                 const title = clip(p.role, Math.max(6, (width - p.status.length - 1) * 2))
+                // The model it runs on, muted beside the name.
+                const modelTag = p.model ? <Text color="#8E8E93" weight="regular">{`  ${shortModel(p.model)}`}</Text> : ''
                 const isLead = key === LEAD
                 const peekButton = () => {
                   const isOpen = opened?.id === key
@@ -692,12 +697,12 @@ export const register: Register = on => {
                       await update($, peek, () => (isOpen ? null : { id: key, lines: [] }))
                       if (!isOpen) await fetchPeek($, key)
                     }}>
-                      <Text weight="semibold" wrap="wrap">{title}</Text>
+                      <Text weight="semibold" wrap="wrap">{title}{modelTag}</Text>
                       <Text color="#8E8E93" weight="regular">{isOpen ? '  ▽' : '  ▷'}</Text>
                     </Button>
                   )
                 }
-                if (!isTerminal) return isLead ? <Text weight="semibold" wrap="wrap">{title}</Text> : peekButton()
+                if (!isTerminal) return isLead ? <Text weight="semibold" wrap="wrap">{title}{modelTag}</Text> : peekButton()
                 const canOpen = isLead || listedIds.has(key)
                 // Marked only while an agent's thread is in view; the main one is the usual.
                 const isViewed = !isLead && viewing === key
@@ -705,6 +710,7 @@ export const register: Register = on => {
                 const text = (
                   <Text weight="semibold" wrap="wrap">
                     {title}
+                    {modelTag}
                     {!isLead && !isViewed ? <Text color="#8E8E93" weight="regular">{'  ↗'}</Text> : ''}
                     {isViewed ? <Text dimColor weight="regular">{'  viewing'}</Text> : ''}
                   </Text>
@@ -762,7 +768,7 @@ export const register: Register = on => {
         : agent.status === 'failed' || agent.status === 'killed' ? `✕${at}`
         : `✓${at}`
       const n = order.get(agent.id) ?? 0
-      return card(agent.id, { role, body: bodyColor(n), n, mood: moodOf(agent.status), status, task, current: one?.actions[one.actions.length - 1], lastAt: one?.lastAt })
+      return card(agent.id, { role, body: bodyColor(n), n, mood: moodOf(agent.status), status, task, current: one?.actions[one.actions.length - 1], lastAt: one?.lastAt, model: listedModel.get(agent.id) ?? remembered[agent.id]?.model ?? member?.model })
     }
 
     // The lead: the main chat, always first. Its task is the step Claude's own
@@ -772,7 +778,7 @@ export const register: Register = on => {
     const leadStatus = main.isTurnRunning
       ? `▶ ${main.turnStartedAt !== undefined ? ago(now - main.turnStartedAt) : '…'}`
       : `☾ ${main.lastEndedAt !== undefined ? clock(main.lastEndedAt, now) : ''}`.trim()
-    const leadCard = card(LEAD, { role: 'Lead', body: LEAD_BODY, n: 0, mood: main.isTurnRunning ? 'working' : 'asleep', status: leadStatus, task: leadTask, current: leadAct?.actions[leadAct.actions.length - 1], lastAt: leadAct?.lastAt })
+    const leadCard = card(LEAD, { role: 'Lead', body: LEAD_BODY, n: 0, mood: main.isTurnRunning ? 'working' : 'asleep', status: leadStatus, task: leadTask, current: leadAct?.actions[leadAct.actions.length - 1], lastAt: leadAct?.lastAt, model: leadModel })
 
     // A section's title: press it to fold the section away or open it again.
     // The arrow (▽ open, ▷ folded): a matched pair, one width in any font; a size up

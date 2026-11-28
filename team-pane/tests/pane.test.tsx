@@ -67,3 +67,22 @@ test('teammates come from the session history, with roles from the task line', a
   expect((await ui.find({ type: 'Text', text: /^QA$/ }))?.text).toBe('QA')
   await ui.unmount()
 })
+
+// The child Text holding exactly `text`, anywhere under a found row.
+const tag = (n: any, text: string): any =>
+  n?.children?.[0] === text ? n.props : (n?.children ?? []).map((c: any) => (typeof c === 'object' ? tag(c, text) : undefined)).find(Boolean)
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`each title has its model beside it, muted (${surface})`, async ($, on) => {
+    on('command.register', () => ({ value: { command: 'team' } }))
+    on('ui.open', () => ({ value: { isPlaced: true } }))
+    on('session.start', (_, e) => ({ cwd: e.cwd }))
+    on('session.model', () => ({ value: 'claude-opus-5-5[1m]' }) as any)
+    on('agent.list', () => ({ value: [{ id: 'a1', description: 'Code review', type: 'code-reviewer', status: 'running', model: 'claude-haiku-5-5' }] as any }))
+    await $.session.start({ cwd: '/', surface, isInteractive: true })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(tag((await ui.find({ type: 'Text', text: /Opus/ } as any)) as any, '  Opus 5.5 1m')).toMatchObject({ color: '#8E8E93' })
+    expect(tag((await ui.find({ type: 'Text', text: /Haiku/ } as any)) as any, '  Haiku 5.5')).toMatchObject({ color: '#8E8E93' })
+    await ui.unmount()
+  })
+}

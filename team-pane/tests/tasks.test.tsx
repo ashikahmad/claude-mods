@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { lastLine, parseNotification, pickEmoji, span, TASK_EMOJI } from '../hooks/tasks'
+import { lastLine, parseNotification, pickEmoji, shortModel, span, TASK_EMOJI } from '../hooks/tasks'
 
 const PANE = {
   plugin: 'team-pane', component: 'Pane', requestId: 'team',
@@ -324,4 +324,13 @@ test('each command keeps its helper; one on screen already is skipped', () => {
   expect(pickEmoji('bt1', new Set())).toBe(first)
   expect(pickEmoji('bt1', new Set([first]))).not.toBe(first)
   expect(TASK_EMOJI).toHaveLength(17)
+})
+
+test('model ids are made short for the label', () => {
+  expect(shortModel('claude-opus-5-5')).toBe('Opus 5.5')
+  expect(shortModel('claude-sonnet-4-5-20250929')).toBe('Sonnet 4.5')
+  expect(shortModel('claude-opus-4-20250514')).toBe('Opus 4')
+  expect(shortModel('us.anthropic.claude-haiku-5-5-v1:0')).toBe('Haiku 5.5')
+  expect(shortModel('claude-opus-5-5[1m]')).toBe('Opus 5.5 1m')
+  expect(shortModel('haiku')).toBe('Haiku')
 })

@@ -81,3 +81,15 @@ export function span(ms: number): string {
 }
 
 export const isOlderThan = (at: number | undefined, now: number, ms: number) => at !== undefined && now - at > ms
+
+/**
+ * A model id made short for a label: `claude-opus-5-5` → `Opus 5.5`, as Claude names it;
+ * `claude-sonnet-4-5-20250929` → `Sonnet 4.5`, `us.anthropic.claude-haiku-5-5-v1:0` → `Haiku 5.5`;
+ * `[1m]` stays as ` 1m`; an alias (`haiku`) is capitalised too; another maker's id stays as it is.
+ */
+export function shortModel(id: string): string {
+  const wide = /\[1m\]$/i.test(id) ? ' 1m' : ''
+  const m = /claude-([a-z]+)-(\d+)(?:-(\d{1,2})(?!\d))?/i.exec(id)
+  if (m) return `${m[1][0].toUpperCase()}${m[1].slice(1).toLowerCase()} ${m[2]}${m[3] ? `.${m[3]}` : ''}${wide}`
+  return /^(opus|sonnet|haiku|fable)$/i.test(id) ? id[0].toUpperCase() + id.slice(1).toLowerCase() : id
+}

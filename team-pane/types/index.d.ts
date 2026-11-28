@@ -1,7 +1,7 @@
 export type Action = { id: string; text: string; at: number; isDone: boolean; isError?: boolean }
 export type AgentActivity = { firstAt: number; lastAt: number; calls: number; actions: Action[] }
 export type Activity = Record<string, AgentActivity>
-export type Member = { role: string; task?: string; description?: string; type?: string; at?: number }
+export type Member = { role: string; task?: string; description?: string; type?: string; at?: number; model?: string }
 export type Roster = Record<string, Member>
 export type HistoryEntry = { order: number; description: string; role?: string; task?: string; type: string; state: 'running' | 'waiting' | 'done' | 'failed' }
 export type History = Record<string, HistoryEntry>
@@ -35,7 +35,7 @@ export type Lead = { isTurnRunning: boolean; turnStartedAt?: number; lastEndedAt
 export type Collapsed = { atWork?: boolean; idle?: boolean; closed?: boolean }
 /** The open peek on a non-terminal surface: whose, and its latest lines. */
 export type Peek = { id: string; lines: string[]; error?: string }
-export type Seen = Record<string, { description: string; type: string; status: string; firstAt: number; idleSince?: number }>
+export type Seen = Record<string, { description: string; type: string; status: string; firstAt: number; idleSince?: number; model?: string }>
 
 declare module 'claude-code' {
   interface PluginState {
