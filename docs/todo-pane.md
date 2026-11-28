@@ -13,11 +13,13 @@ with no branch and no commit ranges.
 - [/] half-done item
 - [ ] to do
 - [x] done item  `abc1234..def5678`
+- [-] skipped item (won't do)
 ```
 
 - Order is priority. `## Name` headings group the items under them. Lines indented under an item are its notes.
 - Starting an item records HEAD; finishing it records the commit range it covers.
-- Click an item's box to tick it done (or back to to do). In the desktop app, hover a row for
+- Click an item's box to tick it done (or back to to do). `/todo skip <n>` (or ⏭ Skip on hover in the
+  desktop app) marks an item won't do: it shows ⏭️ crossed out and leaves the progress count. In the desktop app, hover a row for
   ▶ Start to make it current; the NOW card at the top shows its number and has ✓ Done. The pane follows edits made
   anywhere and follows branch switches.
 - **Sort** in the pane's header turns on sort mode: ▲ ▼ move a task one place, and at a group's

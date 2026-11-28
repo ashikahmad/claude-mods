@@ -100,6 +100,27 @@ test('the pane lists the items, and a press on a box ticks it and unticks it', a
   await ui.unmount()
 })
 
+test('skip marks an item won\u2019t do: crossed out, out of the count, and a press reopens it', async ($, on) => {
+  const files = new Map([[PATH, '- [x] One\n- [ ] Two\n- [ ] Three\n']])
+  fakeHost(on, files, { sha: 'eeeeeee' })
+  await $.session.start({ cwd: '/src/wt/x', surface: 'terminal', isInteractive: true })
+
+  await $.command.run({ command: 'todo', args: 'skip 3' })
+  expect(files.get(PATH)).toBe('- [x] One\n- [ ] Two\n- [-] Three\n')
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /of 2 done/ }))?.text).toContain('1 of 2 done')
+  const row = (await ui.find({ type: 'Text', text: /Three/ } as any)) as any
+  expect(row.children.find((c: any) => c.children?.[0] === 'Three')?.props).toMatchObject({ strikethrough: true })
+  await ui.press({ key: 'todo-2' })
+  expect(files.get(PATH)).toBe('- [x] One\n- [ ] Two\n- [ ] Three\n')
+  await ui.unmount()
+
+  await $.command.run({ command: 'todo', args: 'skip 2' })
+  await $.command.run({ command: 'todo', args: 'clear' })
+  expect(files.get(PATH)).toBe('- [ ] Three\n')
+})
+
 test('after /clear empties the state, the next poll shows the unchanged file again', async ($, on) => {
   const files = new Map([[PATH, '- [ ] One\n']])
   const clock = mock.clock(on)

@@ -10,6 +10,7 @@ import type { ClearScope, TodoItem, TodoState, TodoView } from '../types'
 //
 //   - [ ] to do         - [*] current (one at a time)
 //   - [/] half-done     - [x] done
+//   - [-] skipped (won't do)
 //
 // Order is priority. `## Name` headings group the items under them. A trailing
 // `abc1234..` (started) or `abc1234..def5678` (done) names the commits an item
@@ -33,7 +34,7 @@ const clearing = atom({ plugin: 'todo-pane', key: 'clearing' } as const, null as
 /** How many done items "Keep Last" keeps. */
 const KEEP = 5
 
-const ITEM = /^- \[([ xX*/])\] ?(.*)$/
+const ITEM = /^- \[([ xX*/-])\] ?(.*)$/
 const GROUP = /^##\s+(.*?)\s*$/
 const COMMITS = /\s+`([0-9a-f]{7,40}\.\.(?:[0-9a-f]{7,40})?|[0-9a-f]{7,40})`$/
 /** A 6px bar as wide as its slot: a grey track that reads on light and dark, the done part green. */
@@ -47,7 +48,9 @@ function progressSvg(fraction: number): string {
   )
 }
 
-const GLYPH: Record<TodoState, string> = { ' ': '⬜', '*': '▶️', '/': '⏸️', x: '✅' }
+const GLYPH: Record<TodoState, string> = { ' ': '⬜', '*': '▶️', '/': '⏸️', x: '✅', '-': '⏭️' }
+/** Done or skipped: nothing left to do. Hide and Clear treat both alike. */
+const isClosed = (state: TodoState) => state === 'x' || state === '-'
 
 /** `branch` is undefined and `head` empty outside a git repository. */
 type Place = { path: string; repo: string; branch?: string; top: string; head: string }
@@ -148,7 +151,7 @@ function header(place: Place): string[] {
     `# ToDo · ${place.repo}${place.branch ? ` @ ${place.branch}` : ''}`,
     '',
     `${place.branch ? 'Worktree' : 'Folder'}: ${place.top}`,
-    'States: `[ ]` to do · `[*]` current · `[/]` half-done · `[x]` done. Order is priority.',
+    'States: `[ ]` to do · `[*]` current · `[/]` half-done · `[x]` done · `[-]` skipped. Order is priority.',
     'A trailing `abc1234..def5678` names the commits an item covers. `## Name` headings group items.',
   ]
 }
@@ -273,17 +276,17 @@ function setState(item: TodoItem, state: TodoState, doc: Doc, head: string) {
     const start = item.commits.slice(0, -2)
     item.commits = head && head !== start ? `${start}..${head}` : undefined
   }
-  if (state === ' ' && item.commits?.endsWith('..')) item.commits = undefined
+  if ((state === ' ' || state === '-') && item.commits?.endsWith('..')) item.commits = undefined
   item.state = state
 }
 
 /**
- * Removes done items, in one group or everywhere, keeping the `keep` lowest in the list
+ * Removes done and skipped items, in one group or everywhere, keeping the `keep` lowest in the list
  * (the latest finished, as the list runs). A group emptied by this goes too; a group
  * that was empty already stays. Returns how many were removed.
  */
 function clearDone(doc: Doc, group: string | undefined, keep: number): number {
-  const inScope = (item: TodoItem) => item.state === 'x' && (group === undefined || item.group === group)
+  const inScope = (item: TodoItem) => isClosed(item.state) && (group === undefined || item.group === group)
   const done = doc.items.filter(inScope)
   const gone = new Set(done.slice(0, Math.max(0, done.length - keep)))
   if (gone.size === 0) return 0
@@ -299,19 +302,19 @@ function clearDone(doc: Doc, group: string | undefined, keep: number): number {
   return gone.size
 }
 
-/** A press on a box ticks it as a checkbox does: anything open → done, done → to do. */
-const TICK: Record<TodoState, TodoState> = { ' ': 'x', '*': 'x', '/': 'x', x: ' ' }
+/** A press on a box ticks it as a checkbox does: anything open → done, done or skipped → to do. */
+const TICK: Record<TodoState, TodoState> = { ' ': 'x', '*': 'x', '/': 'x', x: ' ', '-': ' ' }
 
 const USAGE = [
   '/todo                     open the pane',
   '/todo add [#group] <text> add at the end of a group, the last one by default (add! puts it on top)',
   '/todo group <name>        add a group',
   '/todo start <n>           make it current (the current one becomes half-done)',
-  '/todo half|done|reset <n> set its state',
+  '/todo half|done|skip|reset <n>  set its state (skip: won’t do)',
   '/todo mv <n> <to>|#group  move it to a place (priority) or to the end of a group',
   '/todo edit <n> <text>     rename it',
   '/todo rm <n>              remove it',
-  '/todo clear [#group] [keep <n>]  remove done items (a group left empty goes too)',
+  '/todo clear [#group] [keep <n>]  remove done and skipped items (a group left empty goes too)',
   '/todo open | path         open the file, or show where it is',
 ].join('\n')
 
@@ -322,7 +325,7 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
     const n = Number(s)
     return Number.isInteger(n) && n >= 1 && n <= doc.items.length ? n - 1 : -1
   }
-  const states: Record<string, TodoState> = { start: '*', half: '/', done: 'x', reset: ' ' }
+  const states: Record<string, TodoState> = { start: '*', half: '/', done: 'x', skip: '-', reset: ' ' }
 
   switch (verb) {
     case '':
@@ -355,6 +358,7 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
     case 'start':
     case 'half':
     case 'done':
+    case 'skip':
     case 'reset': {
       const said = await change($, (doc, place) => {
         const i = index(rest[0], doc)
@@ -481,7 +485,7 @@ export const register: Register = on => {
           scope: 'session' as const,
           text: [
             `The user keeps a ToDo list for this ${current.branch ? 'repo and branch' : 'folder'} at ${current.path} (markdown, shown in a side pane).`,
-            'States: `- [ ]` to do, `- [*]` current (at most one), `- [/]` half-done, `- [x]` done. Order is priority; `## Name` headings group the items under them.',
+            'States: `- [ ]` to do, `- [*]` current (at most one), `- [/]` half-done, `- [x]` done, `- [-]` skipped (won’t do). Order is priority; `## Name` headings group the items under them.',
             'A trailing `abc1234..` or `abc1234..def5678` names the commits an item covers; lines indented under an item are its notes.',
             'Read it when the user asks about their tasks or progress. Edit it only when the user asks you to add, change, tick or reorder items; keep the format and everything you do not change as it is.',
           ].join('\n'),
@@ -498,6 +502,8 @@ export const register: Register = on => {
     const current = await read($, view)
     const total = current.items.length
     const done = current.items.filter(item => item.state === 'x').length
+    // Skipped items leave the count: progress is done out of what is still meant to be done.
+    const counted = total - current.items.filter(item => item.state === '-').length
     const now = current.items.findIndex(item => item.state === '*')
     const set = (i: number, to: (state: TodoState) => TodoState) => async () => {
       await change($, (doc, place) => {
@@ -513,7 +519,7 @@ export const register: Register = on => {
     const hiding = await read($, hideDone)
     const asking = await read($, clearing)
     const doneIn = (group: string | undefined) =>
-      current.items.filter(item => item.state === 'x' && (group === undefined || item.group === group)).length
+      current.items.filter(item => isClosed(item.state) && (group === undefined || item.group === group)).length
     const ask = (scope: ClearScope) => async () => {
       await update($, clearing, () => scope)
     }
@@ -528,17 +534,17 @@ export const register: Register = on => {
         if (!moveBy(doc, i, by)) return 'Already at the edge.'
       })
     }
-    // Hover reveals the row's Start control where a surface has a pointer.
+    // Hover reveals the row's Skip and Start controls where a surface has a pointer.
     const canHover = e.surface !== 'terminal'
     const mark = (state: TodoState) => GLYPH[state]
     // Where the surface draws an Svg (the desktop app), the bar is ours, so its empty
     // track always shows; elsewhere the surface's own Progress.
     // The terminal's own Progress takes several lines; there a one-line bar, the figure beside it.
     const progressLine = () => {
-      const label = `${done} of ${total} done`
+      const label = `${done} of ${counted} done`
       // The bar takes the width the figure leaves; the figure sits at the trailing edge.
       const width = Math.max(8, (e.props.bodyColumns ?? 40) - label.length - 3)
-      const filled = Math.round((done / total) * width)
+      const filled = Math.round((done / Math.max(1, counted)) * width)
       return (
         <Box flexDirection="row" justifyContent="space-between">
           <Text>
@@ -550,14 +556,14 @@ export const register: Register = on => {
       )
     }
     const progress =
-      total > 0 &&
+      counted > 0 &&
       (e.surface === 'terminal' ? progressLine() : Svg !== undefined ? (
         <Box flexDirection="column" gap="xs">
-          <Text size="caption" dimColor tabular>{`${done} of ${total} done`}</Text>
-          <Svg source={progressSvg(done / total)} alt={`${done} of ${total} done`} height={6} />
+          <Text size="caption" dimColor tabular>{`${done} of ${counted} done`}</Text>
+          <Svg source={progressSvg(done / Math.max(1, counted))} alt={`${done} of ${counted} done`} height={6} />
         </Box>
       ) : (
-        <Progress label="Progress" value={done} max={total} valueText={`${done} of ${total} done`} color="success" />
+        <Progress label="Progress" value={done} max={counted} valueText={`${done} of ${counted} done`} color="success" />
       ))
 
     // The desktop app's minimized pane: a glance, no controls (clicks may not reach it).
@@ -722,7 +728,7 @@ export const register: Register = on => {
                     </Box>
                   )}
                   <Text size="caption" dimColor tabular>
-                    {`${section.rows.filter(row => row.item.state === 'x').length}/${section.rows.length}`}
+                    {`${section.rows.filter(row => row.item.state === 'x').length}/${section.rows.filter(row => row.item.state !== '-').length}`}
                   </Text>
                 </Box>
               </Box>
@@ -732,13 +738,14 @@ export const register: Register = on => {
                 Empty
               </Text>
             )}
-            {hiding && !sorting && section.rows.some(row => row.item.state === 'x') && (
+            {hiding && !sorting && section.rows.some(row => isClosed(row.item.state)) && (
               <Text size="caption" dimColor italic>
-                {`${section.rows.filter(row => row.item.state === 'x').length} done hidden`}
+                {`${section.rows.filter(row => isClosed(row.item.state)).length} done hidden`}
               </Text>
             )}
-            {section.rows.filter(row => !(hiding && !sorting && row.item.state === 'x')).map(({ item, i }) => {
-              const isDone = item.state === 'x'
+            {section.rows.filter(row => !(hiding && !sorting && isClosed(row.item.state))).map(({ item, i }) => {
+              const isDone = isClosed(item.state)
+              const isSkipped = item.state === '-'
               // The current item is shown in the NOW card; here it only keeps its place.
               const isNow = item.state === '*'
               const note = isNow ? undefined : firstNote(item)
@@ -759,7 +766,7 @@ export const register: Register = on => {
                     {/* The current item stays at full strength; only done items fade. */}
                     <Text dimColor={isDone} weight={isNow ? 'semibold' : undefined}>
                       <Text dimColor tabular>{`${i + 1}. `}</Text>
-                      {item.text}
+                      {isSkipped ? <Text strikethrough>{item.text}</Text> : item.text}
                       {isNow && <Text size="caption" color="claude">{'  in progress'}</Text>}
                     </Text>
                     {note && (
@@ -767,7 +774,7 @@ export const register: Register = on => {
                         {note}
                       </Text>
                     )}
-                    {item.commits && isDone && (
+                    {item.commits && item.state === 'x' && (
                       <Text size="caption" dimColor mono>
                         {item.commits}
                       </Text>
@@ -784,7 +791,12 @@ export const register: Register = on => {
                     </Box>
                   )}
                   {!sorting && canHover && !isDone && !isNow && (
-                    <Box flexShrink={0} display="none" hover={{ scope: `todo-row-${i}`, display: 'flex' }}>
+                    <Box flexShrink={0} flexDirection="row" display="none" hover={{ scope: `todo-row-${i}`, display: 'flex' }}>
+                      <Button key={`todo-skip-${i}`} plain onPress={set(i, () => '-')}>
+                        <Text size="caption" dimColor>
+                          {'⏭ Skip  '}
+                        </Text>
+                      </Button>
                       <Button key={`todo-start-${i}`} plain onPress={set(i, () => '*')}>
                         <Text size="caption" color="claude">
                           ▶ Start
