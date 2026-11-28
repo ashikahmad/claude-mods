@@ -261,6 +261,30 @@ test("on the desktop a title opens a peek at the agent's latest lines, and close
   await ui.unmount()
 })
 
+test("in the terminal an agent the app no longer lists peeks instead; at most the last 10 lines", async ($, on) => {
+  const views: unknown[] = []
+  on('ui.view', (_: unknown, e: any) => (views.push(e), { value: {} }) as any)
+  // Known from the session history (an Agent call, then its notice), not listed by the app.
+  const rows = Array.from({ length: 14 }, (_, i) => ({ role: 'assistant', text: `Step ${i + 1} done.`, toolUses: [] }))
+  const history = [
+    { role: 'assistant', text: '', toolUses: [{ tool_use_id: 't1', tool: 'Agent', input: { description: 'QA: old run', prompt: 'You are **QA**', subagent_type: 'general-purpose' }, text: 'agentId: gone1' }] },
+    { role: 'user', text: '<task-notification><task-id>gone1</task-id><status>completed</status><summary>Agent "QA: old run" finished</summary></task-notification>', toolUses: [] },
+  ]
+  on('clock.every', () => ({ value: { cancel() {} } }) as any)
+  await start($, on, [], e => (e.agentId === 'gone1' ? rows : e.agentId ? [] : history))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'team', args: '' } as any)
+  await new Promise(r => (globalThis as any).setTimeout(r, 50))
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'open-gone1' } as any)
+  expect(views).toHaveLength(0)
+  const lines = ((await ui.findAll({ type: 'Text', text: /^💬 Step \d+ done\.$/ })) as any[]).map(t => t.text)
+  expect(lines).toHaveLength(10)
+  expect(lines[0]).toBe('💬 Step 5 done.')
+  expect(lines[9]).toBe('💬 Step 14 done.')
+  await ui.unmount()
+})
+
 test("on the desktop the lead's title is plain: the main conversation is already there", async ($, on) => {
   await start($, on)
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })

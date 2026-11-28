@@ -51,9 +51,9 @@ main chat), each subagent and teammate, and the background commands each of them
   (🤡 👻 👽 👾 🤖 🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮), each with a timer and the last line of its
   output, or how long it has been quiet. A finished one leaves at once.
 - Press an agent's name: in the terminal it opens the agent's thread in the main view (marked
-  `viewing`; press **Lead** to go back). The desktop app has no main view to switch, so there it
-  opens a peek in the card (▷ / ▽): the agent's latest replies (💬) and actions (↳), kept fresh
-  while open.
+  `viewing`; press **Lead** to go back). Where there is no thread to open (the desktop app has no
+  main view to switch; an agent the app no longer lists has none) it opens a peek in the card
+  (▷ / ▽): the agent's last 10 replies (💬) and actions (↳), kept fresh while open.
 - Press a section's title (▽ AT WORK, ▽ IDLE, ▽ CLOSED; ▷ when folded) to fold it away; press it again to open it.
 - **Hide closed after** (1 hour by default, up to 24 hours) hides closed agents older than that,
   except those with a command still running. Anything idle for a day is forgotten.

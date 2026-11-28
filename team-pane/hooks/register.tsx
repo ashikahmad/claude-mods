@@ -20,10 +20,11 @@ const seen = atom({ plugin: 'team-pane', key: 'seen' } as const, {} as Seen, { s
 const tasks = atom({ plugin: 'team-pane', key: 'tasks' } as const, {} as Tasks, { shape: 'tasks-1' })
 const lead = atom({ plugin: 'team-pane', key: 'lead' } as const, { isTurnRunning: false } as Lead)
 const collapsed = atom({ plugin: 'team-pane', key: 'collapsed' } as const, {} as Collapsed)
-// Off the terminal there is no main view to switch: a tap opens a peek at the agent's
-// latest replies and actions in its card instead.
+// Off the terminal there is no main view to switch, and in it an agent the app no
+// longer lists has no thread to open: a tap opens a peek at the agent's latest
+// replies and actions in its card instead.
 const peek = atom({ plugin: 'team-pane', key: 'peek' } as const, null as Peek | null)
-const PEEK_ROWS = 4
+const PEEK_ROWS = 10
 // Hide agents closed for longer than this many hours (24 at most: older ones are forgotten).
 const idleHours = atom({ plugin: 'team-pane', key: 'idleHours' } as const, 1)
 const tick = atom({ plugin: 'team-pane', key: 'tick' } as const, 0)
@@ -684,8 +685,7 @@ export const register: Register = on => {
                 // An agent the app no longer lists has no thread to open.
                 const title = clip(p.role, Math.max(6, (width - p.status.length - 1) * 2))
                 const isLead = key === LEAD
-                if (!isTerminal) {
-                  if (isLead) return <Text weight="semibold" wrap="wrap">{title}</Text>
+                const peekButton = () => {
                   const isOpen = opened?.id === key
                   return (
                     <Button key={`open-${key}`} plain onPress={async () => {
@@ -697,6 +697,7 @@ export const register: Register = on => {
                     </Button>
                   )
                 }
+                if (!isTerminal) return isLead ? <Text weight="semibold" wrap="wrap">{title}</Text> : peekButton()
                 const canOpen = isLead || listedIds.has(key)
                 // Marked only while an agent's thread is in view; the main one is the usual.
                 const isViewed = !isLead && viewing === key
@@ -706,7 +707,8 @@ export const register: Register = on => {
                     {isViewed ? <Text dimColor weight="regular">{'  viewing'}</Text> : ''}
                   </Text>
                 )
-                if (!canOpen) return text
+                // No thread to open in the main view: peek at it in the card instead.
+                if (!canOpen) return peekButton()
                 return (
                   <Button key={`open-${key}`} plain onPress={async () => {
                     const r = (await $.ui.view(isLead ? {} : { agentId: key }).catch((err: unknown) => ({ deny: String(err) }))) as { deny?: string }
@@ -728,7 +730,7 @@ export const register: Register = on => {
             </Text>
           )}
           {(jobsOf.get(key) ?? []).map(jobRow)}
-          {!isTerminal && opened?.id === key && (
+          {opened?.id === key && (
             <Box flexDirection="column" marginTop={1} paddingLeft={1} width={width}>
               {opened.error || opened.lines.length === 0
                 ? <Text size="caption" dimColor>{opened.error ?? 'Nothing from it yet.'}</Text>
