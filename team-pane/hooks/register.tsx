@@ -33,7 +33,18 @@ let pickerFocusedAt = 0
 // The ring may leave the pane without a word to the pane; after a minute, redraw again.
 const pickerHolds = () => pickerFocused && Date.now() - pickerFocusedAt < 60_000
 // Commands this pane saw end or forgot: a history read never brings them back.
+// Kept in $.state too, so a reload (which starts the module over) remembers them:
+// a notice delivered into a running turn is not in the history to say so again.
 const settled = new Set<string>()
+const settledIds = atom({ plugin: 'team-pane', key: 'settled' } as const, [] as string[])
+async function saveSettled($: any) {
+  const ids = [...settled].slice(-300)
+  await safe(update($, settledIds, old => (old.length === ids.length && old.every((x, i) => x === ids[i]) ? old : ids)))
+}
+async function loadSettled($: any) {
+  const ids = (await read($, settledIds).catch(() => [])) as string[]
+  for (const id of ids) settled.add(id)
+}
 
 // Each role's face: an emoji on a coloured disc.
 const FACES: { match: RegExp; role: string; emoji: string; color: string }[] = [
@@ -187,11 +198,11 @@ async function refreshTails($: any, all: Tasks) {
     const was = tails.get(t.id)
     if (was?.unreadable) continue
     try {
-      const { size } = await $.fs.stat(t.outputPath)
+      const { size, mtimeMs } = await $.fs.stat(t.outputPath)
       if (was && was.size === size) continue
       const offset = Math.max(0, size - 4096)
       const text = size === 0 ? '' : String(await $.fs.read(t.outputPath, { offset, length: size - offset }))
-      tails.set(t.id, { size, line: lastLine(text) ?? was?.line, changedAt: size > 0 ? Date.now() : (was?.changedAt ?? t.startedAt ?? Date.now()) })
+      tails.set(t.id, { size, line: lastLine(text) ?? was?.line, changedAt: size > 0 ? (mtimeMs || Date.now()) : (was?.changedAt ?? t.startedAt ?? Date.now()) })
     } catch (err) {
       // Refused: give up on it. Missing (not written yet): try again next time.
       if (/EACCES|EPERM|denied|refus|not allowed/i.test(String(err))) tails.set(t.id, { size: 0, changedAt: Date.now(), unreadable: true })
@@ -265,6 +276,7 @@ async function prune($: any, now: number) {
     if (drop) { settled.add(id); tails.delete(id) }
     return drop
   })))
+  await saveSettled($)
 }
 
 // The teammates this session started, read from its own transcript: each Agent
@@ -331,6 +343,7 @@ async function readHistory($: any) {
       const closed = endTasks(all, [...ended].map(([id, status]) => ({ id, status })), now)
       return open.reduce((acc, t) => addTask(acc, { id: t.id, owner: LEAD, label: t.label, outputPath: t.outputPath, wakesOwner: t.wakesOwner, toolUseId: t.toolUseId, recoveredAt: now }), closed)
     })
+    await saveSettled($)
   } catch {
     // Keep the last history; the live hooks still work.
   } finally {
@@ -345,7 +358,8 @@ export const register: Register = on => {
     // Every few seconds: remember every agent seen (the engine drops finished
     // ones from its list), note when each stopped working, and redraw.
     // Agents already running (or finished) when the pane loads: learn them now.
-    void readHistory($)
+    // Remember what ended before a reload, then rebuild from the history.
+    void loadSettled($).then(() => readHistory($))
     let beat = 0
     $.clock.every(1250, () => {
       void (async () => {
@@ -412,6 +426,7 @@ export const register: Register = on => {
     // Commands that end with their agent's answer get no notice: end them here.
     const owner = e.agentId ?? LEAD
     await safe(update($, tasks, all => endTasks(all, Object.values(all).filter(t => t.owner === owner && t.endsWithTurn).map(t => ({ id: t.id, status: 'killed' as const })), now)))
+    await saveSettled($)
     return done
   })
   on('prompt.submit', async ($, e, next) => {
@@ -436,6 +451,7 @@ export const register: Register = on => {
       if (text.includes('<task-notification>')) {
         const notices = parseNotification(text.replace(/\\n/g, '\n'))
         if (notices.length > 0) await safe(update($, tasks, all => endTasks(all, notices, Date.now())))
+        if (notices.length > 0) await saveSettled($)
       }
     }
     return kept
@@ -460,6 +476,7 @@ export const register: Register = on => {
         const r = (ran.result ?? {}) as Record<string, unknown>
         const stopped = [r.task_id, input.task_id, input.shell_id].find(v => typeof v === 'string') as string | undefined
         if (stopped) await safe(update($, tasks, all => endTasks(all, [{ id: stopped, status: 'killed' }], Date.now())))
+        if (stopped) await saveSettled($)
       }
       // A command sent to the background (asked for, Ctrl+B or a timeout) joins its agent.
       const bg = e.tool === 'Bash' ? startedTask(ran.result, ran.text) : undefined
@@ -681,13 +698,13 @@ export const register: Register = on => {
     const leadCard = card(LEAD, { role: 'Lead', body: LEAD_BODY, n: 0, mood: main.isTurnRunning ? 'working' : 'asleep', status: leadStatus, task: leadTask, current: leadAct?.actions[leadAct.actions.length - 1], lastAt: leadAct?.lastAt })
 
     // A section's title: press it to fold the section away or open it again.
-    // The arrow (▼ open, ► folded) a size up from its caption, muted.
+    // The arrow (▽ open, ▷ folded): a matched pair, one width in any font; a size up
+    // from its caption, muted.
     const header = (key: keyof Collapsed, label: string, count: number, gapAbove: boolean) => (
       <Box key={`sec-${key}`} marginTop={gapAbove ? 1 : 0}>
         <Button key={`sec-${key}`} plain onPress={() => void update($, collapsed, c => ({ ...c, [key]: !c[key] }))}>
-          {/* Grey alone (dimColor would draw its own faint colour over it), and U+FE0E
-              asks for the plain text glyph, which takes a colour, not a symbol font's. */}
-          <Text color="#8E8E93">{folded[key] ? '►\uFE0E' : '▼\uFE0E'}</Text>
+          {/* Grey alone: dimColor would draw its own faint colour over it. */}
+          <Text color="#8E8E93">{folded[key] ? '▷' : '▽'}</Text>
           <Text size="caption" weight="semibold" dimColor>{` ${label} · ${count}`}</Text>
         </Button>
       </Box>

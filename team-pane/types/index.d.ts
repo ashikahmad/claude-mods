@@ -37,6 +37,6 @@ export type Seen = Record<string, { description: string; type: string; status: s
 
 declare module 'claude-code' {
   interface PluginState {
-    'team-pane': { activity: Shaped<Activity>; roster: Shaped<Roster>; seen: Shaped<Seen>; history: Shaped<History>; tick: number; idleHours: number; tasks: Shaped<Tasks>; lead: Lead; collapsed: Collapsed }
+    'team-pane': { activity: Shaped<Activity>; roster: Shaped<Roster>; seen: Shaped<Seen>; history: Shaped<History>; tick: number; idleHours: number; tasks: Shaped<Tasks>; lead: Lead; collapsed: Collapsed; settled: string[] }
   }
 }
