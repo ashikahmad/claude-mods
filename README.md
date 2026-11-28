@@ -50,7 +50,8 @@ main chat), each subagent and teammate, and the background commands each of them
 - **Background commands** sit under the agent that started them as little helpers
   (🤡 👻 👽 👾 🤖 🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮), each with a timer and the last line of its
   output, or how long it has been quiet. A finished one leaves at once.
-- **Hide idle after** (1 hour by default, up to 24 hours) hides idle and closed agents older than that,
+- Press a section's title (▼ AT WORK, ▼ IDLE, ▼ CLOSED; ► when folded) to fold it away; press it again to open it.
+- **Hide closed after** (1 hour by default, up to 24 hours) hides closed agents older than that,
   except those with a command still running. Anything idle for a day is forgotten.
 - The pane opens when a session starts; `/team` opens it again.
 

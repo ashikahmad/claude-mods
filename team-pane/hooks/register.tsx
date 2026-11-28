@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { Action, Activity, History, HistoryEntry, Lead, Roster, Seen, Task, Tasks } from '../types'
+import type { Action, Activity, Collapsed, History, HistoryEntry, Lead, Roster, Seen, Task, Tasks } from '../types'
 import { LEAD_BODY, bodyColor, mascot, type Mood } from './mascot'
 import { TASK_EMOJI, isOlderThan, lastLine, parseNotification, pickEmoji, span } from './tasks'
 
@@ -19,7 +19,8 @@ const history = atom({ plugin: 'team-pane', key: 'history' } as const, {} as His
 const seen = atom({ plugin: 'team-pane', key: 'seen' } as const, {} as Seen, { shape: 'seen-1' })
 const tasks = atom({ plugin: 'team-pane', key: 'tasks' } as const, {} as Tasks, { shape: 'tasks-1' })
 const lead = atom({ plugin: 'team-pane', key: 'lead' } as const, { isTurnRunning: false } as Lead)
-// Hide teammates idle for longer than this many hours (24 at most: older ones are forgotten).
+const collapsed = atom({ plugin: 'team-pane', key: 'collapsed' } as const, {} as Collapsed)
+// Hide agents closed for longer than this many hours (24 at most: older ones are forgotten).
 const idleHours = atom({ plugin: 'team-pane', key: 'idleHours' } as const, 1)
 const tick = atom({ plugin: 'team-pane', key: 'tick' } as const, 0)
 // Each running command's latest output line, and when its output last grew.
@@ -484,7 +485,7 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Select } = $.ui.resolve(e)
+    const { Box, Text, Select, Button } = $.ui.resolve(e)
     // The pane gave up the keyboard: the picker cannot be open.
     if (!e.props.isFocused) pickerFocused = false
     try {
@@ -562,23 +563,23 @@ export const register: Register = on => {
     const stored = await read($, idleHours)
     const hours = stored > 0 && stored <= 24 ? stored : 24
     const atWork = agents.filter(a => isAtWork(a.status)).sort(byRecent)
-    const idleAll = agents.filter(a => !isAtWork(a.status)).sort(byRecent)
-    // Teammates with a known idle time follow the picker; those known only from the
-    // history have no time, so the most recent few of them show. One with a
-    // command still running always shows.
+    // IDLE: between turns, until a message wakes it. CLOSED: ended (completed,
+    // failed, killed), though a message may still revive one.
+    const isClosed = (s: string) => s === 'completed' || s === 'failed' || s === 'killed'
+    const idle = agents.filter(a => !isAtWork(a.status) && !isClosed(a.status)).sort(byRecent)
+    const closedAll = agents.filter(a => isClosed(a.status)).sort(byRecent)
+    // Closed agents follow the picker; those known only from the history have no
+    // time, so the most recent few of them show. One with a command still running
+    // always shows.
     let untimed = 0
-    const resting = idleAll.filter(a => {
+    const closed = closedAll.filter(a => {
       if (jobsOf.get(a.id)?.some(t => t.status === 'running')) return true
       const since = a.idleSince ?? all[a.id]?.lastAt
       if (since === undefined) return untimed++ < 3
       return now - since < hours * HOUR
     })
-    const hidden = idleAll.length - resting.length
-    // IDLE: between turns, until a message wakes it. CLOSED: ended (completed,
-    // failed, killed), though a message may still revive one.
-    const isClosed = (s: string) => s === 'completed' || s === 'failed' || s === 'killed'
-    const idle = resting.filter(a => !isClosed(a.status))
-    const closed = resting.filter(a => isClosed(a.status))
+    const hidden = closedAll.length - closed.length
+    const folded = await read($, collapsed)
 
     // A command under its agent: its helper, its timer, its name, and below it
     // the last line of its output.
@@ -679,6 +680,19 @@ export const register: Register = on => {
       : `☾ ${main.lastEndedAt !== undefined ? clock(main.lastEndedAt, now) : ''}`.trim()
     const leadCard = card(LEAD, { role: 'Lead', body: LEAD_BODY, n: 0, mood: main.isTurnRunning ? 'working' : 'asleep', status: leadStatus, task: leadTask, current: leadAct?.actions[leadAct.actions.length - 1], lastAt: leadAct?.lastAt })
 
+    // A section's title: press it to fold the section away or open it again.
+    // The arrow (▼ open, ► folded) a size up from its caption, muted.
+    const header = (key: keyof Collapsed, label: string, count: number, gapAbove: boolean) => (
+      <Box key={`sec-${key}`} marginTop={gapAbove ? 1 : 0}>
+        <Button key={`sec-${key}`} plain onPress={() => void update($, collapsed, c => ({ ...c, [key]: !c[key] }))}>
+          {/* Grey alone (dimColor would draw its own faint colour over it), and U+FE0E
+              asks for the plain text glyph, which takes a colour, not a symbol font's. */}
+          <Text color="#8E8E93">{folded[key] ? '►\uFE0E' : '▼\uFE0E'}</Text>
+          <Text size="caption" weight="semibold" dimColor>{` ${label} · ${count}`}</Text>
+        </Button>
+      </Box>
+    )
+
     const choices = [
       { value: '1', label: '1 hour' },
       { value: '3', label: '3 hours' },
@@ -691,30 +705,22 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column" gap={1} paddingTop={isTerminal ? 1 : 0} width={cols}>
         {leadCard}
-        {atWork.length > 0 && <Text size="caption" weight="semibold" dimColor>AT WORK · {atWork.length}</Text>}
-        {atWork.map(row)}
-        {idle.length > 0 && (
-          <Box marginTop={atWork.length > 0 ? 1 : 0}>
-            <Text size="caption" weight="semibold" dimColor>IDLE · {idle.length}</Text>
-          </Box>
-        )}
-        {idle.map(row)}
-        {closed.length > 0 && (
-          <Box marginTop={atWork.length + idle.length > 0 ? 1 : 0}>
-            <Text size="caption" weight="semibold" dimColor>CLOSED · {closed.length}</Text>
-          </Box>
-        )}
-        {closed.map(row)}
+        {atWork.length > 0 && header('atWork', 'AT WORK', atWork.length, false)}
+        {!folded.atWork && atWork.map(row)}
+        {idle.length > 0 && header('idle', 'IDLE', idle.length, atWork.length > 0)}
+        {!folded.idle && idle.map(row)}
+        {closed.length > 0 && header('closed', 'CLOSED', closed.length, atWork.length + idle.length > 0)}
+        {!folded.closed && closed.map(row)}
         {agents.length === 0 && <Text size="caption" dimColor>Teammates show up here when the lead hands out work.</Text>}
         <Box flexDirection="column" marginTop={1} width={cols}>
           <Select
             key="idle-hours"
-            label="Hide idle after"
+            label="Hide closed after"
             value={String(hours)}
             options={choices}
             onSelect={v => void update($, idleHours, () => Number(v))}
           />
-          {hidden > 0 && <Text size="caption" dimColor>{hidden} idle or closed longer than that not shown</Text>}
+          {hidden > 0 && <Text size="caption" dimColor>{hidden} closed longer than that not shown</Text>}
         </Box>
       </Box>
     )

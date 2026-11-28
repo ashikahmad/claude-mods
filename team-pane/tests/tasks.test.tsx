@@ -52,7 +52,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await $.session.start({ cwd: '/', surface, isInteractive: true })
     await $.tool.call({ tool: 'Bash', command: 'xcodebuild test', description: 'UI tests', run_in_background: true, agentId: 'ag1' } as any)
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect((await ui.find({ type: 'Text', text: /^AT WORK · 1$/ }))?.text).toBe('AT WORK · 1')
+    expect((await ui.find({ type: 'Text', text: /^ AT WORK · 1$/ }))?.text).toBe(' AT WORK · 1')
     expect((await ui.find({ type: 'Text', text: /^⏳/ }))?.text).toMatch(/^⏳ (\d+s|…)$/)
     expect((await ui.find({ type: 'Text', text: /^UI tests$/ }))?.text).toBe('UI tests')
     await ui.unmount()
@@ -160,9 +160,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await start($, on, ['running', 'pending', 'waiting', 'idle', 'completed', 'failed', 'killed'].map((st, i) => agentInfo(`s${i}`, `Agent ${st}`, st)))
     await $.session.start({ cwd: '/', surface, isInteractive: true })
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect((await ui.find({ type: 'Text', text: /^AT WORK · 3$/ }))?.text).toBe('AT WORK · 3')
-    expect((await ui.find({ type: 'Text', text: /^IDLE · 1$/ }))?.text).toBe('IDLE · 1')
-    expect((await ui.find({ type: 'Text', text: /^CLOSED · 3$/ }))?.text).toBe('CLOSED · 3')
+    expect((await ui.find({ type: 'Text', text: /^ AT WORK · 3$/ }))?.text).toBe(' AT WORK · 3')
+    expect((await ui.find({ type: 'Text', text: /^ IDLE · 1$/ }))?.text).toBe(' IDLE · 1')
+    expect((await ui.find({ type: 'Text', text: /^ CLOSED · 3$/ }))?.text).toBe(' CLOSED · 3')
     expect((await ui.find({ type: 'Text', text: /^⋯$/ }))?.text).toBe('⋯')
     expect((await ui.find({ type: 'Text', text: /^✓ / }))?.text).toMatch(/^✓ /)
     expect((await ui.find({ type: 'Text', text: /^⌃$/ }))?.text).toBe('⌃')
@@ -198,6 +198,22 @@ test('in the terminal: a free row under the tabs and a free column on the right'
   expect(root?.props?.width).toBe(PANE.props.bodyColumns - 1)
   await ui.unmount()
 })
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`a section folds away and opens again from its title (${surface})`, async ($, on) => {
+    await start($, on, [agentInfo('c1', 'Finished job', 'completed')])
+    await $.session.start({ cwd: '/', surface, isInteractive: true })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect((await ui.find({ type: 'Text', text: /^▼\uFE0E$/ }))?.text).toBe('▼\uFE0E')
+    expect((await ui.find({ type: 'Text', text: /^Finished job$/ }))?.text).toBe('Finished job')
+    await ui.press({ key: 'sec-closed' } as any)
+    expect((await ui.find({ type: 'Text', text: /^►\uFE0E$/ }))?.text).toBe('►\uFE0E')
+    expect((await ui.find({ type: 'Text', text: /^Finished job$/ }))?.text).toBeUndefined()
+    await ui.press({ key: 'sec-closed' } as any)
+    expect((await ui.find({ type: 'Text', text: /^Finished job$/ }))?.text).toBe('Finished job')
+    await ui.unmount()
+  })
+}
 
 test('a notice ends a command: completed, failed, killed; a waiting one is not an end', () => {
   const n = parseNotification([

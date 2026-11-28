@@ -1,1 +1,1 @@
-{ "name": "team-pane", "version": "0.3.3", "description": "A Team pane that shows the session's background agents as small pixel teammates, with their task, current action and how long they have worked or slept", "types": "./types/index.d.ts" }
+{ "name": "team-pane", "version": "0.3.4", "description": "A Team pane that shows the session's background agents as small pixel teammates, with their task, current action and how long they have worked or slept", "types": "./types/index.d.ts" }
