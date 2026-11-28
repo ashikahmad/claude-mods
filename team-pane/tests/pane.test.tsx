@@ -81,8 +81,33 @@ for (const surface of ['terminal', 'desktop'] as const) {
     on('agent.list', () => ({ value: [{ id: 'a1', description: 'Code review', type: 'code-reviewer', status: 'running', model: 'claude-haiku-5-5' }] as any }))
     await $.session.start({ cwd: '/', surface, isInteractive: true })
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect(tag((await ui.find({ type: 'Text', text: /Opus/ } as any)) as any, '  Opus 5.5 1m')).toMatchObject({ color: '#8E8E93' })
-    expect(tag((await ui.find({ type: 'Text', text: /Haiku/ } as any)) as any, '  Haiku 5.5')).toMatchObject({ color: '#8E8E93' })
+    expect(tag((await ui.find({ type: 'Text', text: /Opus/ } as any)) as any, 'Opus 5.5 1m')).toMatchObject({ color: '#8E8E93' })
+    expect(tag((await ui.find({ type: 'Text', text: /Haiku/ } as any)) as any, 'Haiku 5.5')).toMatchObject({ color: '#8E8E93' })
     await ui.unmount()
   })
 }
+
+test('classified by model: an agent takes the kind the model names, asked once', async ($, on) => {
+  let asked = 0
+  on('command.register', () => ({ value: { command: 'team' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('clock.every', () => ({ value: { cancel() {} } }) as any)
+  on('config.set', () => ({ value: 'model' }) as any)
+  on('model.classify', () => { asked++; return { value: 'Debugger' } as any })
+  on('agent.list', () => ({ value: [] }))
+  on('session.messages', () => ({
+    value: [{ role: 'assistant', text: '', toolUses: [
+      { tool_use_id: 't1', tool: 'Agent', input: { description: 'Mira la caída', prompt: 'La app se cierra al iniciar sesión. Encuentra la causa.', subagent_type: 'general-purpose' }, text: 'agentId: b1' },
+    ] }],
+  }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run({ command: 'team', args: 'classify-by model' } as any)
+  await new Promise(r => (globalThis as any).setTimeout(r, 50))
+  await $.command.run({ command: 'team', args: '' } as any)
+  await new Promise(r => (globalThis as any).setTimeout(r, 50))
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /^Debugger/ }))?.text).toContain('Debugger')
+  await ui.unmount()
+  expect(asked).toBe(1)
+})

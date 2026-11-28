@@ -8,6 +8,34 @@ main chat), each subagent and teammate, and the background commands each of them
 - **Lead** is always on top, with a crown: ▶ and how long the current turn has run, or ☾ and when
   the last one ended. Its task line is the step in progress in Claude's own task list, else the
   last thing asked.
+- Each card shows the model it runs on, muted, beside its name (Opus 5.5, Haiku 5.5).
+- Each agent wears a hat for the kind of work it does:
+
+  | Hat | Role | Picked when the brief is about… |
+  |---|---|---|
+  | none | General | nothing more specific (and `general-purpose` agents) |
+  | `▂▅▅▂` | Explorer | finding things (`Explore` agents) |
+  | `▀█▀▀` | Planner | plans, approaches, trade-offs (`Plan` agents) |
+  | `▗▀▀▖` | Code reviewer | reviewing a change or a PR |
+  | `◯╲` | QA | tests, coverage, verifying |
+  | `▚  ▞` | Debugger | crashes, failures, root causes |
+  | `▄██▄▄` | Developer | building, adding, refactoring |
+  | `─╋─` | Prototyper | spikes, proofs of concept, experiments |
+  | `▄▟█▙▄` | DevOps | CI, deploys, releases, infra |
+  | `▄▄▄▖` | UX designer | UI, flows, mockups, accessibility |
+  | `●╻` | Mobile | iOS, Android |
+  | `▗▄▄▖` | Backend | servers, APIs, databases |
+  | `▄██▄` | Security | vulnerabilities, secrets, audits |
+  | `▁▃▅▇` | Data | queries, analytics, analysis |
+  | `━━━▸` | Writer | docs, READMEs, release notes |
+  | `▀▀█▀▀` | Guide | Claude Code questions (`claude-code-guide` agents) |
+
+  The role comes from the agent's type or name, then from a role line its brief opens with
+  ("You are a senior iOS engineer…", "Act as a security auditor"; that role is also its title),
+  then from keywords in its short description and the brief's first sentences.
+  `/team classify-by model` asks a small model instead, once per agent (useful for briefs in
+  other languages); `/team classify-by guess` goes back to keywords. It is also the
+  **Classify roles by** setting.
 - Each agent shows the engine's own status. **AT WORK**: ▶ running (how long), ⋯ pending,
   ⏳ waiting on something of its own (asleep, for how long). **IDLE**: ☾ a teammate between
   messages. **CLOSED**, most recent first: ✓ completed, ✕ failed (⌃ ⌃ eyes) or killed (× × eyes);
@@ -29,7 +57,9 @@ is not part of the mod API, so a later Claude Code version may leave the line ou
 
 ## What it reads
 
-- It runs on your machine, inside Claude Code, and sends nothing anywhere.
+- It runs on your machine, inside Claude Code, and sends nothing anywhere, except with
+  `classify-by model`: then the start of each agent's brief goes to a small Claude model, through
+  the same account the session uses.
 - It reads the session's own agents and messages, and the output files of the session's
   background commands.
 

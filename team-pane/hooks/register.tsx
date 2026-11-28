@@ -3,6 +3,7 @@ import type { Register } from 'claude-code'
 
 import type { Action, Activity, Collapsed, History, Peek, HistoryEntry, Lead, Roster, Seen, Task, Tasks } from '../types'
 import { LEAD_BODY, bodyColor, mascot, type Mood } from './mascot'
+import { KINDS, guessRole, type Kind } from './roles'
 import { TASK_EMOJI, isOlderThan, lastLine, parseNotification, pickEmoji, shortModel, span } from './tasks'
 
 const PANE = 'team'
@@ -25,9 +26,31 @@ const collapsed = atom({ plugin: 'team-pane', key: 'collapsed' } as const, {} as
 // replies and actions in its card instead.
 const peek = atom({ plugin: 'team-pane', key: 'peek' } as const, null as Peek | null)
 const PEEK_ROWS = 10
+// How far a desktop title button is pulled left, in cells, to undo its label inset.
+const DESKTOP_BUTTON_INSET = -0.5
 // Hide agents closed for longer than this many hours (24 at most: older ones are forgotten).
 const idleHours = atom({ plugin: 'team-pane', key: 'idleHours' } as const, 1)
 const tick = atom({ plugin: 'team-pane', key: 'tick' } as const, 0)
+// Kinds a model gave, by agent id, when roles are classified by model: kept in
+// $.state so a reload or a history read never asks again.
+const modelKinds = atom({ plugin: 'team-pane', key: 'modelKinds' } as const, {} as Record<string, string>)
+// The setting "Classify roles by": guess (keywords, free) or model (one small model call per agent).
+let classifyBy: 'guess' | 'model' = 'guess'
+// Agents asked about (or being asked) in this module's life.
+const asked = new Set<string>()
+async function classifyByModel($: any, id: string, scope: string) {
+  if (classifyBy !== 'model' || asked.has(id) || !scope.trim()) return
+  asked.add(id)
+  const known = await read($, modelKinds).catch(() => ({}) as Record<string, string>)
+  if (known[id]) return
+  try {
+    const kind = await $.model.classify(scope.slice(0, 600), KINDS)
+    if (kind && (KINDS as readonly string[]).includes(kind)) await update($, modelKinds, all => ({ ...all, [id]: kind }))
+  } catch {
+    // Offline or refused: the keyword guess stays. Another reload may try again.
+    asked.delete(id)
+  }
+}
 // Each running command's latest output line, and when its output last grew.
 // Kept in the module: the timer redraws anyway, and a reload starts it over.
 const tails = new Map<string, { size: number; line?: string; changedAt: number; unreadable?: boolean }>()
@@ -49,59 +72,6 @@ async function saveSettled($: any) {
 async function loadSettled($: any) {
   const ids = (await read($, settledIds).catch(() => [])) as string[]
   for (const id of ids) settled.add(id)
-}
-
-// Each role's face: an emoji on a coloured disc.
-const FACES: { match: RegExp; role: string; emoji: string; color: string }[] = [
-  { match: /product owner/i, role: 'Product owner', emoji: '🧭', color: '#7C5CFF' },
-  { match: /ux|designer/i, role: 'UX designer', emoji: '🎨', color: '#FF6FAE' },
-  { match: /mobile/i, role: 'Mobile developer', emoji: '📱', color: '#2F8CFF' },
-  { match: /backend/i, role: 'Backend engineer', emoji: '🛠️', color: '#F2994A' },
-  { match: /\bqa\b|tester/i, role: 'QA', emoji: '🔍', color: '#27AE60' },
-  { match: /review/i, role: 'Code reviewer', emoji: '👀', color: '#9B51E0' },
-  { match: /explore|research/i, role: 'Researcher', emoji: '📚', color: '#56CCF2' },
-]
-const DEFAULT_FACE = { role: 'Teammate', emoji: '🤖', color: '#8E8E93' }
-
-// Flat colours; each teammate gets one, seeded by its id so it stays the same.
-const PALETTE = ['#1ABC9C', '#2ECC71', '#3498DB', '#9B59B6', '#E67E22', '#E74C3C', '#F1C40F', '#16A085', '#2980B9', '#8E44AD', '#D35400', '#C0392B', '#27AE60', '#F39C12', '#E84393', '#00B894']
-function seededColor(id: string): string {
-  let h = 2166136261
-  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619)
-  return PALETTE[(h >>> 0) % PALETTE.length] ?? '#8E8E93'
-}
-
-function face(role: string) {
-  return FACES.find(f => f.match.test(role)) ?? { ...DEFAULT_FACE, role }
-}
-
-// "You are the **mobile developer and backend engineer** …" → "Mobile developer & backend engineer"
-function roleFrom(prompt: string, type: string): string {
-  const m = prompt.match(/You (?:are|act as) (?:the |a |an )?\*\*([^*]{3,60})\*\*/i)
-  if (m?.[1]) {
-    const r = m[1].replace(/\s+and\s+/i, ' & ').replace(/\s*\(.*\)$/, '').trim()
-    return r.charAt(0).toUpperCase() + r.slice(1)
-  }
-  if (type === 'code-reviewer' || type === 'pr-reviewer') return 'Code reviewer'
-  if (type === 'design-journey-reviewer' || type === 'ui-designer') return 'UX designer'
-  if (type === 'Explore') return 'Researcher'
-  if (type === 'Plan') return 'Architect'
-  return 'Teammate'
-}
-
-// When the brief wasn't seen (agents started before the pane loaded, or after a
-// restart), guess the role from the task's short title: "QA: …", "Code review …".
-function roleFromTitle(title: string): string | undefined {
-  const t = title.toLowerCase().trim()
-  if (/^(code )?review\b|^code review/.test(t)) return 'Code reviewer'
-  if (/^qa\b/.test(t)) return 'QA'
-  if (/^(ux|ui|design)\b/.test(t)) return 'UX designer'
-  if (/^(po|product owner|product)\b/.test(t)) return 'Product owner'
-  if (/^(mobile|ios|app)\b.*\b(backend|server)\b|^(backend|server)\b.*\b(mobile|ios)\b/.test(t)) return 'Mobile developer & backend engineer'
-  if (/^(mobile|ios|app)\b/.test(t)) return 'Mobile developer'
-  if (/^(backend|server)\b/.test(t)) return 'Backend engineer'
-  if (/^lead\b/.test(t)) return 'Lead'
-  return undefined
 }
 
 // "Task — M1 step 5, **records rework** (server, …):" → one plain sentence.
@@ -327,12 +297,13 @@ async function readHistory($: any) {
           const description = String(input.description ?? '')
           const prompt = String(input.prompt ?? '')
           const type = String(input.subagent_type ?? 'general-purpose')
-          const fromPrompt = roleFrom(prompt, type)
+          const guess = guessRole({ type, description, prompt })
           next[id] = {
             order: order++, description, type, state: 'running',
-            role: roleFromTitle(description) ?? (fromPrompt !== 'Teammate' ? fromPrompt : undefined),
+            role: guess.title, kind: guess.kind,
             task: taskFrom(prompt) ?? description,
           }
+          void classifyByModel($, id, guess.scope)
         } else if (u.tool === 'SendMessage' && typeof input.to === 'string' && /Resuming agent|queued/i.test(out)) {
           set(input.to, 'running')
         } else if (u.tool === 'TaskStop' && !u.isError && typeof (input.task_id ?? input.shell_id) === 'string') {
@@ -374,7 +345,8 @@ async function readHistory($: any) {
   }
 }
 
-export const register: Register = on => {
+export const register: Register = (on, options) => {
+  classifyBy = (options as { classifyBy?: unknown } | undefined)?.classifyBy === 'model' ? 'model' : 'guess'
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'team', description: 'Show what the team of agents is doing' })
     void $.ui.open({ id: PANE, title: 'Team' })
@@ -420,7 +392,19 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('command.run', { command: 'team' }, async $ => {
+  on('command.run', { command: 'team' }, async ($, e) => {
+    const [verb, value] = String((e as { args?: string }).args ?? '').trim().split(/\s+/)
+    if (verb === 'classify-by') {
+      if (value !== 'model' && value !== 'guess') {
+        return { text: `Roles are classified by ${classifyBy}. /team classify-by model|guess changes it (model: one small model call per agent).` }
+      }
+      const r = (await $.config.set({ key: 'team-pane.classifyBy', value }).catch((err: unknown) => ({ deny: String(err) }))) as { deny?: string }
+      if (r?.deny) return { text: `Couldn't change it: ${r.deny}` }
+      classifyBy = value
+      if (value === 'model') void readHistory($)
+      return { text: value === 'model' ? 'Roles are now classified by a small model, once per agent.' : 'Roles are now guessed from keywords.' }
+    }
+    if (verb) return { text: '/team opens the pane · /team classify-by model|guess' }
     void readHistory($)
     await $.ui.open({ id: PANE, title: 'Team' })
     return { text: 'Team pane opened.' }
@@ -431,10 +415,12 @@ export const register: Register = on => {
     const started = await next(e)
     const agentId = 'agentId' in started ? started.agentId : undefined
     if (agentId) {
+      const guess = guessRole({ type: e.subagentType, description: e.description, prompt: e.prompt })
       await safe(update($, roster, all => ({
         ...all,
-        [agentId]: { role: roleFrom(e.prompt, e.subagentType), task: taskFrom(e.prompt), description: e.description, type: e.subagentType, at: Date.now(), model: ('model' in started ? started.model : undefined) ?? e.model },
+        [agentId]: { role: guess.title, kind: guess.kind, task: taskFrom(e.prompt), description: e.description, type: e.subagentType, at: Date.now(), model: ('model' in started ? started.model : undefined) ?? e.model },
       })))
+      void classifyByModel($, agentId, guess.scope)
     }
     return started
   })
@@ -543,6 +529,7 @@ export const register: Register = on => {
     const listedModel = new Map(listed.map(a => [a.id, a.model] as const))
     const leadModel = await $.session.model().catch(() => undefined)
     const remembered = await read($, seen)
+    const byModel = await read($, modelKinds)
     const hist = await read($, history)
     const now = Date.now()
     const jobs = await read($, tasks)
@@ -667,10 +654,10 @@ export const register: Register = on => {
 
     // One teammate: its character, its role and timer, its task, what it does now,
     // and the commands it started.
-    const card = (key: string, p: { role: string; body: string; n: number; mood: Mood; status: string; task: string; current?: Action; lastAt?: number; model?: string }) => (
+    const card = (key: string, p: { role: string; kind: string; body: string; n: number; mood: Mood; status: string; task: string; current?: Action; lastAt?: number; model?: string }) => (
       <Box key={key} flexDirection="row" alignItems="flex-start" gap={1} width={cols}>
         <Box flexDirection="column" width={6} flexShrink={0} alignSelf="flex-start">
-          {mascot(p.role, p.body, beat(frame, p.n, p.mood !== 'working' ? 4 : p.lastAt !== undefined && now - p.lastAt < 15000 ? 1 : 3), p.mood).map((r, i) => (
+          {mascot(p.kind, p.body, beat(frame, p.n, p.mood !== 'working' ? 4 : p.lastAt !== undefined && now - p.lastAt < 15000 ? 1 : 3), p.mood).map((r, i) => (
             <Box key={"m" + i} flexDirection="row">
               {r.map((sp, j) => (
                 <Text key={"m" + i + "-" + j} mono size="caption" color={sp.fg} backgroundColor={sp.bg}>{sp.t}</Text>
@@ -678,31 +665,35 @@ export const register: Register = on => {
             </Box>
           ))}
         </Box>
-        <Box flexDirection="column" width={width} flexShrink={1} overflow="hidden">
+        {/* Clipped in the terminal only: on the desktop the title button is pulled back into the gap beside the character. */}
+        <Box flexDirection="column" width={width} flexShrink={1} overflow={isTerminal ? 'hidden' : undefined}>
           <Box flexDirection="row" gap={1} alignItems="flex-start" width={width}>
-            <Box flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden">
+            <Box flexGrow={1} flexShrink={1} minWidth={0} overflow={isTerminal ? 'hidden' : undefined} flexDirection="row" flexWrap="wrap" alignItems="flex-start" columnGap={2}>
               {(() => {
                 // In the terminal the title opens that agent's thread in the main view
                 // (the lead's goes back to the main conversation). Elsewhere there is no
                 // main view: it opens a peek at the agent's latest lines in its card.
                 // An agent the app no longer lists has no thread to open.
                 const title = clip(p.role, Math.max(6, (width - p.status.length - 1) * 2))
-                // The model it runs on, muted beside the name.
-                const modelTag = p.model ? <Text color="#8E8E93" weight="regular">{`  ${shortModel(p.model)}`}</Text> : ''
                 const isLead = key === LEAD
                 const peekButton = () => {
                   const isOpen = opened?.id === key
+                  const toggle = async () => {
+                    await update($, peek, () => (isOpen ? null : { id: key, lines: [] }))
+                    if (!isOpen) await fetchPeek($, key)
+                  }
+                  // The desktop insets a button's label by about a cell: pull it back so
+                  // the title lines up with the lines under it.
                   return (
-                    <Button key={`open-${key}`} plain onPress={async () => {
-                      await update($, peek, () => (isOpen ? null : { id: key, lines: [] }))
-                      if (!isOpen) await fetchPeek($, key)
-                    }}>
-                      <Text weight="semibold" wrap="wrap">{title}{modelTag}</Text>
-                      <Text color="#8E8E93" weight="regular">{isOpen ? '  ▽' : '  ▷'}</Text>
-                    </Button>
+                    <Box key={`open-box-${key}`} marginLeft={isTerminal ? 0 : DESKTOP_BUTTON_INSET}>
+                      <Button key={`open-${key}`} plain onPress={toggle}>
+                        <Text weight="semibold" wrap="wrap">{title}</Text>
+                        <Text color="#8E8E93" weight="regular">{isOpen ? '  ▽' : '  ▷'}</Text>
+                      </Button>
+                    </Box>
                   )
                 }
-                if (!isTerminal) return isLead ? <Text weight="semibold" wrap="wrap">{title}{modelTag}</Text> : peekButton()
+                if (!isTerminal) return isLead ? <Text weight="semibold" wrap="wrap">{title}</Text> : peekButton()
                 const canOpen = isLead || listedIds.has(key)
                 // Marked only while an agent's thread is in view; the main one is the usual.
                 const isViewed = !isLead && viewing === key
@@ -710,7 +701,6 @@ export const register: Register = on => {
                 const text = (
                   <Text weight="semibold" wrap="wrap">
                     {title}
-                    {modelTag}
                     {!isLead && !isViewed ? <Text color="#8E8E93" weight="regular">{'  ↗'}</Text> : ''}
                     {isViewed ? <Text dimColor weight="regular">{'  viewing'}</Text> : ''}
                   </Text>
@@ -726,6 +716,9 @@ export const register: Register = on => {
                   </Button>
                 )
               })()}
+              {/* The model it runs on, muted, outside the button so it keeps its own colour. */}
+              {/* Spaced by the row's gap, not by spaces: wrapped to a line of its own, it starts at the edge. */}
+              {p.model && <Text color="#8E8E93">{shortModel(p.model)}</Text>}
             </Box>
             <Box flexShrink={0}>
               <Text size="caption" dimColor>{p.status}</Text>
@@ -753,9 +746,14 @@ export const register: Register = on => {
       const one = all[agent.id]
       const member = members[agent.id]
       // Role: from the task line first, then the brief, then the agent's type.
-      const known = member?.role && member.role !== 'Teammate' ? member.role : undefined
-      const typed = roleFrom('', agent.type)
-      const role = roleFromTitle(agent.description ?? '') ?? hist[agent.id]?.role ?? known ?? (typed !== 'Teammate' ? typed : undefined) ?? 'Teammate'
+      // Its kind: what a model said (when asked), else the guess made from its brief
+      // as it started, else from its type and short title alone.
+      const guess = guessRole({ type: agent.type, description: agent.description })
+      const guessed = (member?.kind ?? hist[agent.id]?.kind ?? guess.kind) as Kind
+      const kind = (classifyBy === 'model' ? byModel[agent.id] : undefined) ?? guessed
+      // Its title: the role its brief gave itself, else the kind.
+      const named = member?.role ?? hist[agent.id]?.role
+      const role = named && named !== guessed ? named : kind
       const task = clip(currentStep(agent.id) ?? member?.task ?? hist[agent.id]?.task ?? agent.description ?? '', width * 3 - 4)
       const since = agent.idleSince ?? one?.lastAt
       const at = since ? ` ${clock(since, now)}` : ''
@@ -768,7 +766,7 @@ export const register: Register = on => {
         : agent.status === 'failed' || agent.status === 'killed' ? `✕${at}`
         : `✓${at}`
       const n = order.get(agent.id) ?? 0
-      return card(agent.id, { role, body: bodyColor(n), n, mood: moodOf(agent.status), status, task, current: one?.actions[one.actions.length - 1], lastAt: one?.lastAt, model: listedModel.get(agent.id) ?? remembered[agent.id]?.model ?? member?.model })
+      return card(agent.id, { role, kind, body: bodyColor(n), n, mood: moodOf(agent.status), status, task, current: one?.actions[one.actions.length - 1], lastAt: one?.lastAt, model: listedModel.get(agent.id) ?? remembered[agent.id]?.model ?? member?.model })
     }
 
     // The lead: the main chat, always first. Its task is the step Claude's own
@@ -778,7 +776,7 @@ export const register: Register = on => {
     const leadStatus = main.isTurnRunning
       ? `▶ ${main.turnStartedAt !== undefined ? ago(now - main.turnStartedAt) : '…'}`
       : `☾ ${main.lastEndedAt !== undefined ? clock(main.lastEndedAt, now) : ''}`.trim()
-    const leadCard = card(LEAD, { role: 'Lead', body: LEAD_BODY, n: 0, mood: main.isTurnRunning ? 'working' : 'asleep', status: leadStatus, task: leadTask, current: leadAct?.actions[leadAct.actions.length - 1], lastAt: leadAct?.lastAt, model: leadModel })
+    const leadCard = card(LEAD, { role: 'Lead', kind: 'Lead', body: LEAD_BODY, n: 0, mood: main.isTurnRunning ? 'working' : 'asleep', status: leadStatus, task: leadTask, current: leadAct?.actions[leadAct.actions.length - 1], lastAt: leadAct?.lastAt, model: leadModel })
 
     // A section's title: press it to fold the section away or open it again.
     // The arrow (▽ open, ▷ folded): a matched pair, one width in any font; a size up

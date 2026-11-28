@@ -1,7 +1,16 @@
 {
   "name": "team-pane",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "A Team pane that shows the session's background agents as small pixel teammates, with their task, current action and how long they have worked or slept",
   "types": "./types/index.d.ts",
+  "userConfig": {
+    "classifyBy": {
+      "type": "string",
+      "title": "Classify roles by",
+      "description": "guess: keywords in each agent's brief, free. model: one small model call per agent, for briefs in other languages or when the guess is off",
+      "options": ["guess", "model"],
+      "default": "guess"
+    }
+  },
   "license": "MIT"
 }

@@ -19,24 +19,33 @@ export function bodyColor(n: number): string {
   return `#${f(0)}${f(8)}${f(4)}`
 }
 
-// Each hat is 5 cells; the 6th holds the sleeping z.
-const HATS: { match: RegExp; hat: Span[]; eye?: string }[] = [
-  { match: /^lead$/i, hat: [{ t: ' ' }, { t: '▙▟▙▟', fg: '#E0A800' }] },
-  { match: /product owner/i, hat: [{ t: ' ' }, { t: '▗▲▲▖', fg: '#E0B400' }] },
-  { match: /ux|designer/i, hat: [{ t: ' ' }, { t: '▄▄▄▖', fg: '#D6336C' }] },
-  { match: /mobile/i, hat: [{ t: '  ' }, { t: '●', fg: '#2F8CFF' }, { t: '╻ ', fg: '#777' }] },
-  { match: /backend/i, hat: [{ t: ' ' }, { t: '▗▄▄▖', fg: '#F2B705' }] },
-  { match: /\bqa\b|tester/i, hat: [{ t: '   ' }, { t: '◯╲', fg: '#27AE60' }] },
-  { match: /review/i, hat: [{ t: ' ' }, { t: '▗▀▀▖', fg: '#8E44AD' }], eye: '◘' },
-  { match: /research|explore|architect/i, hat: [{ t: ' ' }, { t: '▀█▀▀', fg: '#34495E' }] },
-]
+// Each hat is 5 cells; the 6th holds the sleeping z. Keyed by kind (see roles.ts);
+// General wears none. Every hat has colour enough to show on a dark background.
+const HATS: Record<string, { hat: Span[]; eye?: string }> = {
+  Lead: { hat: [{ t: ' ' }, { t: '▙▟▙▟', fg: '#E0A800' }] },
+  Explorer: { hat: [{ t: ' ' }, { t: '▂▅▅▂', fg: '#BA7517' }] },
+  Planner: { hat: [{ t: ' ' }, { t: '▀█▀▀', fg: '#7A93AD' }] },
+  'Code reviewer': { hat: [{ t: ' ' }, { t: '▗▀▀▖', fg: '#9B59B6' }], eye: '◘' },
+  QA: { hat: [{ t: '   ' }, { t: '◯╲', fg: '#27AE60' }] },
+  Debugger: { hat: [{ t: ' ' }, { t: '▚  ▞', fg: '#5FA83A' }] },
+  Developer: { hat: [{ t: '▄██▄▄', fg: '#2F8CFF' }] },
+  Prototyper: { hat: [{ t: ' ' }, { t: '─╋─', fg: '#E24B4A' }, { t: ' ' }] },
+  DevOps: { hat: [{ t: '▄▟█▙▄', fg: '#A0522D' }] },
+  'UX designer': { hat: [{ t: ' ' }, { t: '▄▄▄▖', fg: '#D6336C' }] },
+  Mobile: { hat: [{ t: '  ' }, { t: '●', fg: '#2F8CFF' }, { t: '╻ ', fg: '#999' }] },
+  Backend: { hat: [{ t: ' ' }, { t: '▗▄▄▖', fg: '#F2B705' }] },
+  Security: { hat: [{ t: ' ' }, { t: '▄██▄', fg: '#D9534F' }], eye: '▪' },
+  Data: { hat: [{ t: ' ' }, { t: '▁▃▅▇', fg: '#1D9E75' }] },
+  Writer: { hat: [{ t: ' ' }, { t: '━━━', fg: '#EF9F27' }, { t: '▸', fg: '#888' }] },
+  Guide: { hat: [{ t: '▀▀█▀▀', fg: '#8E7CDD' }] },
+}
 
 // How a teammate looks: at work (eyes look around, waves), still (eyes open),
 // asleep (closed eyes and a z), failed (⌃ ⌃) or stopped (× ×).
 export type Mood = 'working' | 'still' | 'asleep' | 'failed' | 'killed'
 
-export function mascot(role: string, body: string, frame: number, mood: Mood): Span[][] {
-  const style = HATS.find(h => h.match.test(role))
+export function mascot(kind: string, body: string, frame: number, mood: Mood): Span[][] {
+  const style = HATS[kind]
   const hat = style?.hat ?? [{ t: '     ' }]
   const working = mood === 'working'
   const look = working ? frame % 5 : -1
