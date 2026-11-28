@@ -50,8 +50,8 @@ main chat), each subagent and teammate, and the background commands each of them
 - **Background commands** sit under the agent that started them as little helpers
   (🤡 👻 👽 👾 🤖 🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮), each with a timer and the last line of its
   output, or how long it has been quiet. A finished one leaves at once.
-- Press an agent's name: in the terminal it opens the agent's thread in the main view (marked
-  `viewing`; press **Lead** to go back). Where there is no thread to open (the desktop app has no
+- Press an agent's name: in the terminal a name marked ↗ opens the agent's thread in the main view
+  (marked `viewing`; press **Lead** to go back). Where there is no thread to open (the desktop app has no
   main view to switch; an agent the app no longer lists has none) it opens a peek in the card
   (▷ / ▽): the agent's last 10 replies (💬) and actions (↳), kept fresh while open.
 - Press a section's title (▽ AT WORK, ▽ IDLE, ▽ CLOSED; ▷ when folded) to fold it away; press it again to open it.

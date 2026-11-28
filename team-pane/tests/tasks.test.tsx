@@ -221,6 +221,9 @@ test("in the terminal a title opens that agent's thread; the lead's goes back to
   await start($, on, [agentInfo('ag1', 'QA: re-run', 'running')])
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  // ↗: this name opens the thread; ▷ would be a peek.
+  expect((await ui.find({ type: 'Text', text: /^ {2}↗$/ }))?.text).toBe('  ↗')
+  expect((await ui.find({ type: 'Text', text: /▷/ }))?.text).toBeUndefined()
   await ui.press({ key: 'open-ag1' } as any)
   await ui.press({ key: 'open-lead' } as any)
   expect(views.map((v: any) => v.agentId)).toEqual(['ag1', undefined])

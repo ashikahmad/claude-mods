@@ -701,9 +701,11 @@ export const register: Register = on => {
                 const canOpen = isLead || listedIds.has(key)
                 // Marked only while an agent's thread is in view; the main one is the usual.
                 const isViewed = !isLead && viewing === key
+                // ↗ marks a name that opens the thread elsewhere (▷ / ▽ is a peek here).
                 const text = (
                   <Text weight="semibold" wrap="wrap">
                     {title}
+                    {!isLead && !isViewed ? <Text color="#8E8E93" weight="regular">{'  ↗'}</Text> : ''}
                     {isViewed ? <Text dimColor weight="regular">{'  viewing'}</Text> : ''}
                   </Text>
                 )
