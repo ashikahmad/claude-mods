@@ -42,14 +42,13 @@ main chat), each subagent and teammate, and the background commands each of them
 
 - **Lead** is always on top, with a crown: ▶ and how long the current turn has run, or ☾ and when
   the last one ended. Its task line is the step in progress in Claude's own task list, else the
-  current item of [todo-pane](#todo-pane) when that is installed, else the last thing asked.
+  last thing asked.
 - Each agent shows the engine's own status. **AT WORK**: ▶ running (how long), ⋯ pending,
   ⏳ waiting on something of its own (asleep, for how long). **IDLE**, most recent first:
   ☾ idle (a teammate between messages), ✓ completed, ✕ failed (⌃ ⌃ eyes) or killed (× × eyes).
 - **Background commands** sit under the agent that started them as little helpers
   (🤡 👻 👽 👾 🤖 🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮), each with a timer and the last line of its
-  output, or how long it has been quiet. A finished one shows ✓ or ✕ with its run time for five
-  minutes.
+  output, or how long it has been quiet. A finished one leaves at once.
 - **Hide idle after** (1 hour by default, up to 24 hours) hides agents idle longer than that,
   except those with a command still running. Anything idle for a day is forgotten.
 - The pane opens when a session starts; `/team` opens it again.

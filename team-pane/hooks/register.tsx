@@ -12,8 +12,6 @@ const LEAD = 'lead'
 const HOUR = 3_600_000
 // Anything idle or finished longer than this is forgotten.
 const FORGET_MS = 24 * HOUR
-// A finished background command stays under its agent this long.
-const FINISHED_SHOW_MS = 5 * 60_000
 
 const activity = atom({ plugin: 'team-pane', key: 'activity' } as const, {} as Activity, { shape: 'activity-1' })
 const roster = atom({ plugin: 'team-pane', key: 'roster' } as const, {} as Roster, { shape: 'roster-1' })
@@ -27,11 +25,6 @@ const tick = atom({ plugin: 'team-pane', key: 'tick' } as const, 0)
 // Each running command's latest output line, and when its output last grew.
 // Kept in the module: the timer redraws anyway, and a reload starts it over.
 const tails = new Map<string, { size: number; line?: string; changedAt: number; unreadable?: boolean }>()
-// todo-pane's current item, read from its own state when it is installed.
-// Another mod's value, so not in this mod's contract: read loosely, and absent
-// when todo-pane is not installed.
-type TodoView = { items?: { state: string; text: string }[] }
-const todoView = atom({ plugin: 'todo-pane', key: 'view' } as never, {} as never) as unknown as Parameters<typeof read>[1]
 // While the "Hide idle after" picker holds the pane's focus ring, the timer does
 // not redraw: a redraw every 1.25 s resets a terminal picker the person has open.
 let pickerFocused = false
@@ -106,15 +99,15 @@ const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd
 function describe(tool: string, a: Record<string, unknown>): string {
   const s = (k: string) => (typeof a[k] === 'string' ? (a[k] as string) : '')
   switch (tool) {
-    case 'Bash': return clip(s('description') || s('command'), 70)
+    case 'Bash': return clip(s('description') || s('command'), 140)
     case 'Read': return `Reading ${base(a.file_path)}`
     case 'Edit': return `Editing ${base(a.file_path)}`
     case 'Write': return `Writing ${base(a.file_path)}`
-    case 'Grep': return clip(`Searching for “${s('pattern')}”`, 70)
-    case 'Glob': return clip(`Looking for ${s('pattern')}`, 70)
-    case 'Agent': return clip(`Asking a helper: ${s('description')}`, 70)
+    case 'Grep': return clip(`Searching for “${s('pattern')}”`, 140)
+    case 'Glob': return clip(`Looking for ${s('pattern')}`, 140)
+    case 'Agent': return clip(`Asking a helper: ${s('description')}`, 140)
     case 'SendMessage': return 'Sending a message'
-    default: return clip(tool.startsWith('mcp__') ? tool.split('__').slice(2).join(' ') || tool : tool, 70)
+    default: return clip(tool.startsWith('mcp__') ? tool.split('__').slice(2).join(' ') || tool : tool, 140)
   }
 }
 
@@ -504,7 +497,6 @@ export const register: Register = on => {
     const now = Date.now()
     const jobs = await read($, tasks)
     const main = await read($, lead)
-    const todo = (await read($, todoView).catch(() => undefined)) as TodoView | undefined
     type Row = { id: string; description: string; type: string; status: string; idleSince?: number }
     const byId = new Map<string, Row>()
     for (const [id, one] of Object.entries(remembered)) byId.set(id, { id, ...one })
@@ -534,9 +526,9 @@ export const register: Register = on => {
       byId.set(id, { id, description: m.description ?? '', type: m.type ?? 'teammate', status: 'completed', idleSince: all[id]?.lastAt ?? m.at })
     }
 
-    // Background commands by owner: the running ones, and those that ended a few
-    // minutes ago. One whose agent is not known goes under the lead.
-    const shownJobs = Object.values(jobs).filter(t => t.status === 'running' || !isOlderThan(t.endedAt, now, FINISHED_SHOW_MS))
+    // Background commands by owner: only the running ones; a finished one leaves at
+    // once. One whose agent is not known goes under the lead.
+    const shownJobs = Object.values(jobs).filter(t => t.status === 'running')
     const jobsOf = new Map<string, Task[]>()
     for (const t of shownJobs) {
       const owner = t.owner === LEAD || byId.has(t.owner) ? t.owner : LEAD
@@ -638,8 +630,8 @@ export const register: Register = on => {
           </Box>
           {p.task !== '' && <Text size="footnote" dimColor={p.mood !== 'working'} wrap="wrap">{p.task}</Text>}
           {p.current && p.mood === 'working' && (
-            <Text size="caption" dimColor wrap="truncate-end">
-              {clip(`${p.current.isDone ? (p.current.isError ? '✕ ' : '✓ ') : '↳ '}${p.current.text}`, width)}
+            <Text size="caption" dimColor wrap="wrap" maxLines={2}>
+              {clip(`${p.current.isDone ? (p.current.isError ? '✕ ' : '✓ ') : '↳ '}${p.current.text}`, width * 2)}
             </Text>
           )}
           {(jobsOf.get(key) ?? []).map(jobRow)}
@@ -670,10 +662,9 @@ export const register: Register = on => {
     }
 
     // The lead: the main chat, always first. Its task is the step Claude's own
-    // task list has in progress, else todo-pane's current item, else the last ask.
+    // task list has in progress, else the last thing asked.
     const leadAct = all[LEAD]
-    const todoNow = todo?.items?.find(i => i.state === '*')?.text
-    const leadTask = clip(currentStep(LEAD) ?? todoNow ?? main.lastPrompt ?? '', width * 3 - 4)
+    const leadTask = clip(currentStep(LEAD) ?? main.lastPrompt ?? '', width * 3 - 4)
     const leadStatus = main.isTurnRunning
       ? `▶ ${main.turnStartedAt !== undefined ? ago(now - main.turnStartedAt) : '…'}`
       : `☾ ${main.lastEndedAt !== undefined ? clock(main.lastEndedAt, now) : ''}`.trim()

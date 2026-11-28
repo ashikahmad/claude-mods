@@ -85,7 +85,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
 }
 
 for (const surface of ['terminal', 'desktop'] as const) {
-  test(`a notice ends the command: ✓ and its run time (${surface})`, async ($, on) => {
+  test(`a notice ends the command, and it leaves the pane (${surface})`, async ($, on) => {
     await start($, on)
     await $.session.start({ cwd: '/', surface, isInteractive: true })
     await $.tool.call({ tool: 'Bash', command: 'swift test', description: 'Run the tests', run_in_background: true } as any)
@@ -94,7 +94,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       origin: { kind: 'task-notification' },
     } as any)
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect((await ui.find({ type: 'Text', text: /^✓/ }))?.text).toMatch(/^✓ \d+s$/)
+    expect((await ui.find({ type: 'Text', text: /^Run the tests$/ }))?.text).toBeUndefined()
     await ui.unmount()
   })
 }
@@ -112,12 +112,11 @@ for (const surface of ['terminal', 'desktop'] as const) {
       origin: { kind: 'engine' }, door: 'attachment',
     } as any)
     const ui = await $.ui.mount({ ...PANE, surface })
-    // The notice's own run time: 252 s.
-    expect((await ui.find({ type: 'Text', text: /^✓/ }))?.text).toBe('✓ 4m 12s')
+    expect((await ui.find({ type: 'Text', text: /^Run the tests$/ }))?.text).toBeUndefined()
     await ui.unmount()
   })
 
-  test(`a stopped command shows ✕ only once TaskStop worked (${surface})`, async ($, on) => {
+  test(`a stopped command leaves only once TaskStop worked (${surface})`, async ($, on) => {
     let refuse = true
     on('tool.call', { tool: 'TaskStop' } as any, () => (refuse ? { result: 'No such task', isError: true, text: 'No such task' } : { result: { message: 'stopped', task_id: 'bt1' }, text: 'stopped' }) as any)
     await start($, on)
@@ -125,12 +124,12 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await $.tool.call({ tool: 'Bash', command: 'npm run dev', description: 'Run the tests', run_in_background: true } as any)
     await $.tool.call({ tool: 'TaskStop', task_id: 'bt1' } as any).catch(() => undefined)
     let ui = await $.ui.mount({ ...PANE, surface })
-    expect((await ui.find({ type: 'Text', text: /^✕/ }))?.text).toBeUndefined()
+    expect((await ui.find({ type: 'Text', text: /^Run the tests$/ }))?.text).toBe('Run the tests')
     await ui.unmount()
     refuse = false
     await $.tool.call({ tool: 'TaskStop', task_id: 'bt1' } as any)
     ui = await $.ui.mount({ ...PANE, surface })
-    expect((await ui.find({ type: 'Text', text: /^✕/ }))?.text).toMatch(/^✕ \d+s$/)
+    expect((await ui.find({ type: 'Text', text: /^Run the tests$/ }))?.text).toBeUndefined()
     await ui.unmount()
   })
 
@@ -167,6 +166,24 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect((await ui.find({ type: 'Text', text: /^✓ / }))?.text).toMatch(/^✓ /)
     expect((await ui.find({ type: 'Text', text: /^⌃$/ }))?.text).toBe('⌃')
     expect((await ui.find({ type: 'Text', text: /^×$/ }))?.text).toBe('×')
+    await ui.unmount()
+  })
+}
+
+const LONG = 'Wait forty-five seconds on purpose so the Team pane can show this agent\'s current action, which has a deliberately long description that should wrap onto a second line'
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`a running agent's current action may take two rows (${surface})`, async ($, on) => {
+    await start($, on, [agentInfo('ag9', 'Long action', 'running')])
+    on('tool.run', () => new Promise(() => {}) as any)
+    await $.session.start({ cwd: '/', surface, isInteractive: true })
+    // The call never returns: the action stays in progress while the pane draws.
+    void $.tool.call({ tool: 'Grep', pattern: 'x', description: LONG, agentId: 'ag9' } as any).catch(() => undefined)
+    await new Promise(r => (globalThis as any).setTimeout(r, 30))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const line = (await ui.find({ type: 'Text', text: /^↳ Searching/ })) as any
+    expect(line?.props?.maxLines ?? line?.maxLines).toBe(2)
+    // Wrapping is the default; a surface may leave the prop out.
+    expect([undefined, 'wrap']).toContain(line?.props?.wrap ?? line?.wrap)
     await ui.unmount()
   })
 }
