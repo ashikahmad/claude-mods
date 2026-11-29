@@ -11,24 +11,25 @@ main chat), each subagent and teammate, and the background commands each of them
 - Each card shows the model it runs on, muted, beside its name (Opus 5.5, Haiku 5.5).
 - Each agent wears a hat for the kind of work it does:
 
-  | Hat | Role | Picked when the brief is about… |
+  | Looks | Role | Picked when the brief is about… |
   |---|---|---|
-  | none | General | nothing more specific (and `general-purpose` agents) |
-  | `▂▅▅▂` | Explorer | finding things (`Explore` agents) |
-  | `▀█▀▀` | Planner | plans, approaches, trade-offs (`Plan` agents) |
-  | `▗▀▀▖` | Code reviewer | reviewing a change or a PR |
-  | `╲ ◔╼ ╱` | QA | tests, coverage, verifying |
-  | `▚  ▞` | Debugger | crashes, failures, root causes |
-  | `▄██▄▄` | Developer | building, adding, refactoring |
-  | `─╋─` | Prototyper | spikes, proofs of concept, experiments |
-  | `▄▟█▙▄` | DevOps | CI, deploys, releases, infra |
-  | `▄▄▄▖` | UX designer | UI, flows, mockups, accessibility |
-  | `●╻` | Mobile | iOS, Android |
-  | `▗▄▄▖` | Backend | servers, APIs, databases |
-  | `▄██▄` | Security | vulnerabilities, secrets, audits |
-  | `▁▃▅▇` | Data | queries, analytics, analysis |
-  | `━━━▸` | Writer | docs, READMEs, release notes |
-  | `▀▀█▀▀` | Guide | Claude Code questions (`claude-code-guide` agents) |
+  | <img src="screenshots/faces/lead.png" height="36" alt="Lead"> | Lead | never: it is the main chat, always on top |
+  | <img src="screenshots/faces/general.png" height="36" alt="General"> | General | nothing more specific (and `general-purpose` agents) |
+  | <img src="screenshots/faces/explorer.png" height="36" alt="Explorer"> | Explorer | finding things (`Explore` agents) |
+  | <img src="screenshots/faces/planner.png" height="36" alt="Planner"> | Planner | plans, approaches, trade-offs (`Plan` agents) |
+  | <img src="screenshots/faces/code-reviewer.png" height="36" alt="Code reviewer"> | Code reviewer | reviewing a change or a PR |
+  | <img src="screenshots/faces/qa.png" height="36" alt="QA"> | QA | tests, coverage, verifying |
+  | <img src="screenshots/faces/debugger.png" height="36" alt="Debugger"> | Debugger | crashes, failures, root causes |
+  | <img src="screenshots/faces/developer.png" height="36" alt="Developer"> | Developer | building, adding, refactoring |
+  | <img src="screenshots/faces/prototyper.png" height="36" alt="Prototyper"> | Prototyper | spikes, proofs of concept, experiments |
+  | <img src="screenshots/faces/devops.png" height="36" alt="DevOps"> | DevOps | CI, deploys, releases, infra |
+  | <img src="screenshots/faces/ux-designer.png" height="36" alt="UX designer"> | UX designer | UI, flows, mockups, accessibility |
+  | <img src="screenshots/faces/mobile.png" height="36" alt="Mobile"> | Mobile | iOS, Android |
+  | <img src="screenshots/faces/backend.png" height="36" alt="Backend"> | Backend | servers, APIs, databases |
+  | <img src="screenshots/faces/security.png" height="36" alt="Security"> | Security | vulnerabilities, secrets, audits |
+  | <img src="screenshots/faces/data.png" height="36" alt="Data"> | Data | queries, analytics, analysis |
+  | <img src="screenshots/faces/writer.png" height="36" alt="Writer"> | Writer | docs, READMEs, release notes |
+  | <img src="screenshots/faces/guide.png" height="36" alt="Guide"> | Guide | Claude Code questions (`claude-code-guide` agents) |
 
   The role comes from the agent's type or name, then from a role line its brief opens with
   ("You are a senior iOS engineer…", "Act as a security auditor"; that role is also its title),
