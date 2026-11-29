@@ -38,7 +38,7 @@ by default), `/todo group <name>`, `/todo start|half|done|skip|reset <n>`, `/tod
 `/todo edit <n> <text>`, `/todo rm <n>`, `/todo clear [#group] [keep <n>]` (remove done and skipped
 items), `/todo open`, `/todo path`, `/todo help`.
 
-## What it reads and sends
+## Privacy
 
 - It runs on your machine, inside Claude Code, and sends nothing anywhere.
 - It reads and writes only its lists under `~/Documents/ClaudeToDos/`, and runs `git` in
