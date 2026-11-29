@@ -403,6 +403,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await ui.find({ key: 'todo-notes-2' })).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: /^second/ })).toBeFalsy()
 
+    // A space each side of the glyph, for more to press.
+    expect((await ui.find({ key: 'todo-notes-0' }))?.text).toBe(' ▷ ')
     await ui.press({ key: 'todo-notes-0' })
     expect((await ui.find({ type: 'Text', text: /^first/ }))?.props.wrap).toBe('wrap')
     expect((await ui.find({ type: 'Text', text: /^second/ }))?.text).toBe('second line')

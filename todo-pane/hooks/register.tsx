@@ -568,9 +568,10 @@ export const register: Register = on => {
     /** The toggle after a title: only where there is a description to show or hide. */
     const notesToggle = (item: TodoItem, id: string) =>
       firstNote(item) !== undefined && (
-        <Box flexShrink={0} marginLeft={1}>
+        <Box flexShrink={0}>
           <Button key={`todo-notes-${id}`} plain dimColor onPress={toggleNotes(item, id)}>
-            <Text>{triangle(isOpen(item, id))}</Text>
+            {/* A space each side: the gap from the title, and more to press than one glyph. */}
+            <Text>{` ${triangle(isOpen(item, id))} `}</Text>
           </Button>
         </Box>
       )
@@ -838,7 +839,7 @@ export const register: Register = on => {
                       {/* After the triangle, so the triangle stays next to the title it opens. */}
                       {isNow && (
                         <Box flexShrink={0}>
-                          <Text size="caption" color="claude">{'  in progress'}</Text>
+                          <Text size="caption" color="claude">{' in progress'}</Text>
                         </Box>
                       )}
                     </Box>
