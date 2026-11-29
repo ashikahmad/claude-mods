@@ -388,3 +388,33 @@ test('desktop: a group heading clears only its own done items', async ($, on) =>
   expect(files.get(PATH)).toBe('## A\n- [ ] a2\n\n## B\n- [x] b1\n')
   await ui.unmount()
 })
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface}: the toggle after a title shows the whole description, wrapped`, async ($, on) => {
+    const files = new Map([[PATH, '- [ ] One\n  first line\n  second line\n    - a sub-point\n- [ ] Two\n- [*] Three\n  now note\n  more now\n']])
+    fakeHost(on, files, { sha: '7777777' })
+    await $.session.start({ cwd: '/src/wt/x', surface, isInteractive: true })
+
+    const ui = await $.ui.mount({ ...PANE, surface })
+    // No description, no toggle. The current item has one in its row and one in the NOW card.
+    expect(await ui.find({ key: 'todo-notes-1' })).toBeFalsy()
+    expect(await ui.find({ key: 'todo-notes-2' })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /^second/ })).toBeFalsy()
+
+    await ui.press({ key: 'todo-notes-0' })
+    expect((await ui.find({ type: 'Text', text: /^first/ }))?.props.wrap).toBe('wrap')
+    expect((await ui.find({ type: 'Text', text: /^second/ }))?.text).toBe('second line')
+    expect((await ui.find({ type: 'Text', text: /sub-point/ }))?.text).toBe('  - a sub-point')
+    await ui.press({ key: 'todo-notes-0' })
+    expect(await ui.find({ type: 'Text', text: /^second/ })).toBeFalsy()
+
+    // The card and the row open apart, so the long text shows once.
+    await ui.press({ key: 'todo-notes-now' })
+    expect(await ui.findAll({ type: 'Text', text: /^more now/ })).toHaveLength(1)
+    await ui.press({ key: 'todo-notes-2' })
+    expect(await ui.findAll({ type: 'Text', text: /^more now/ })).toHaveLength(2)
+    // Opening a description leaves the file as it was.
+    expect(files.get(PATH)).toBe('- [ ] One\n  first line\n  second line\n    - a sub-point\n- [ ] Two\n- [*] Three\n  now note\n  more now\n')
+    await ui.unmount()
+  })
+}

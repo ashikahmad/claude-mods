@@ -31,6 +31,8 @@ const isSorting = atom({ plugin: 'todo-pane', key: 'isSorting' } as const, false
 const hideDone = atom({ plugin: 'todo-pane', key: 'hideDone' } as const, false)
 /** The Clear Done question while it is asked: the whole list, or one group. */
 const clearing = atom({ plugin: 'todo-pane', key: 'clearing' } as const, null as ClearScope | null)
+/** Descriptions shown whole, wrapped, by `noteKey`, the NOW card's apart from the list's. The file doesn't change. */
+const expanded = atom({ plugin: 'todo-pane', key: 'expanded' } as const, [] as string[])
 /** How many done items "Keep Last" keeps. */
 const KEEP = 5
 
@@ -443,6 +445,16 @@ function firstNote(item: TodoItem): string | undefined {
   return line?.trim().replace(/^[-*]\s+/, '')
 }
 
+/** Every written note line, the indent they share removed, so sub-bullets keep theirs. */
+function allNotes(item: TodoItem): string[] {
+  const lines = item.notes.filter(note => note.trim() !== '')
+  const indent = Math.min(...lines.map(line => line.length - line.trimStart().length))
+  return lines.map(line => line.slice(indent).trimEnd())
+}
+
+/** Names an item across moves and renumbering: its group and its text. */
+const noteKey = (item: TodoItem, isCard: boolean) => `${isCard ? 'now' : 'list'}\u0000${item.group ?? ''}\u0000${item.text}`
+
 /** The pane's sections: ungrouped items (if any), then each group, items numbered as in the file. */
 function sections(current: TodoView): { title?: string; rows: { item: TodoItem; i: number }[] }[] {
   const rows = current.items.map((item, i) => ({ item, i }))
@@ -537,6 +549,43 @@ export const register: Register = on => {
     // Hover reveals the row's Skip and Start controls where a surface has a pointer.
     const canHover = e.surface !== 'terminal'
     const mark = (state: TodoState) => GLYPH[state]
+    const open = new Set(await read($, expanded))
+    const isOpen = (item: TodoItem, id: string) => open.has(noteKey(item, id === 'now'))
+    const toggleNotes = (item: TodoItem, id: string) => async () => {
+      const key = noteKey(item, id === 'now')
+      await update($, expanded, keys => (keys.includes(key) ? keys.filter(k => k !== key) : [...keys, key]))
+    }
+    /** The toggle after a title: only where there is a description to show or hide. */
+    const notesToggle = (item: TodoItem, id: string) =>
+      firstNote(item) !== undefined && (
+        <Box flexShrink={0}>
+          <Button key={`todo-notes-${id}`} plain dimColor onPress={toggleNotes(item, id)}>
+            {/* Chevrons at body size: caption-size triangles read as specks in the desktop app, full ones as too heavy. */}
+            <Text>{isOpen(item, id) ? ' ⌄' : ' ›'}</Text>
+          </Button>
+        </Box>
+      )
+    /** One line cut short, or, toggled open, every line wrapped to the pane's width. */
+    const description = (item: TodoItem, id: string) => {
+      const first = firstNote(item)
+      if (first === undefined) return undefined
+      if (!isOpen(item, id)) {
+        return (
+          <Text size="caption" dimColor wrap="truncate-end">
+            {first}
+          </Text>
+        )
+      }
+      return (
+        <Box flexDirection="column">
+          {allNotes(item).map((line, n) => (
+            <Text key={`todo-note-${id}-${n}`} size="caption" dimColor wrap="wrap">
+              {line}
+            </Text>
+          ))}
+        </Box>
+      )
+    }
     // Where the surface draws an Svg (the desktop app), the bar is ours, so its empty
     // track always shows; elsewhere the surface's own Progress.
     // The terminal's own Progress takes several lines; there a one-line bar, the figure beside it.
@@ -634,15 +683,16 @@ export const register: Register = on => {
               </Button>
             </Box>
             {/* Its number, as the list and the /todo commands give it. */}
-            <Text weight="semibold">
-              <Text dimColor tabular>{`${now + 1}. `}</Text>
-              {nowItem.text}
-            </Text>
-            {firstNote(nowItem) && (
-              <Text size="caption" dimColor wrap="truncate-end">
-                {firstNote(nowItem)}
-              </Text>
-            )}
+            <Box flexDirection="row" alignItems="flex-start">
+              <Box flexShrink={1}>
+                <Text weight="semibold">
+                  <Text dimColor tabular>{`${now + 1}. `}</Text>
+                  {nowItem.text}
+                </Text>
+              </Box>
+              {notesToggle(nowItem, 'now')}
+            </Box>
+            {description(nowItem, 'now')}
             {nowItem.commits && (
               <Text size="caption" dimColor mono>
                 {nowItem.commits}
@@ -748,7 +798,6 @@ export const register: Register = on => {
               const isSkipped = item.state === '-'
               // The current item is shown in the NOW card; here it only keeps its place.
               const isNow = item.state === '*'
-              const note = isNow ? undefined : firstNote(item)
               return (
                 // Two columns: the box, then the text, whose wrapped lines stay clear of it.
                 <Box key={`todo-row-${i}`} flexDirection="row" alignItems="flex-start" hover={canHover ? { scope: `todo-row-${i}` } : undefined}>
@@ -764,16 +813,22 @@ export const register: Register = on => {
                   </Box>
                   <Box flexGrow={1} flexShrink={1} flexDirection="column">
                     {/* The current item stays at full strength; only done items fade. */}
-                    <Text dimColor={isDone} weight={isNow ? 'semibold' : undefined}>
-                      <Text dimColor tabular>{`${i + 1}. `}</Text>
-                      {isSkipped ? <Text strikethrough>{item.text}</Text> : item.text}
-                      {isNow && <Text size="caption" color="claude">{'  in progress'}</Text>}
-                    </Text>
-                    {note && (
-                      <Text size="caption" dimColor wrap="truncate-end">
-                        {note}
-                      </Text>
-                    )}
+                    <Box flexDirection="row" alignItems="flex-start">
+                      <Box flexShrink={1}>
+                        <Text dimColor={isDone} weight={isNow ? 'semibold' : undefined}>
+                          <Text dimColor tabular>{`${i + 1}. `}</Text>
+                          {isSkipped ? <Text strikethrough>{item.text}</Text> : item.text}
+                        </Text>
+                      </Box>
+                      {notesToggle(item, String(i))}
+                      {/* After the chevron, so the chevron stays next to the title it opens. */}
+                      {isNow && (
+                        <Box flexShrink={0}>
+                          <Text size="caption" color="claude">{'  in progress'}</Text>
+                        </Box>
+                      )}
+                    </Box>
+                    {description(item, String(i))}
                     {item.commits && item.state === 'x' && (
                       <Text size="caption" dimColor mono>
                         {item.commits}

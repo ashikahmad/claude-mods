@@ -30,6 +30,6 @@ export type ClearScope = { group?: string }
 
 declare module 'claude-code' {
   interface PluginState {
-    'todo-pane': { view: Shaped<TodoView>; isSorting: boolean; hideDone: boolean; clearing: ClearScope | null }
+    'todo-pane': { view: Shaped<TodoView>; isSorting: boolean; hideDone: boolean; clearing: ClearScope | null; expanded: string[] }
   }
 }
