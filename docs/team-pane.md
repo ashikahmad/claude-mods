@@ -14,7 +14,7 @@ main chat), each subagent and teammate, and the background commands each of them
   | Looks | Role | Picked when the brief is about… |
   |---|---|---|
   | <img src="screenshots/faces/lead.png" height="36" alt="Lead"> | Lead | never: it is the main chat, always on top |
-  | <img src="screenshots/faces/general.png" height="36" alt="General"> | General | nothing more specific (and `general-purpose` agents) |
+  | <img src="screenshots/faces/general.png" height="36" alt="General"> | General | nothing more specific |
   | <img src="screenshots/faces/explorer.png" height="36" alt="Explorer"> | Explorer | finding things (`Explore` agents) |
   | <img src="screenshots/faces/planner.png" height="36" alt="Planner"> | Planner | plans, approaches, trade-offs (`Plan` agents) |
   | <img src="screenshots/faces/code-reviewer.png" height="36" alt="Code reviewer"> | Code reviewer | reviewing a change or a PR |
@@ -51,7 +51,7 @@ main chat), each subagent and teammate, and the background commands each of them
 - Press a section's title (▽ AT WORK, ▽ IDLE, ▽ CLOSED; ▷ when folded) to fold it away; press it again to open it.
 - **Hide closed after** (1 hour by default, up to 24 hours) hides closed agents older than that,
   except those with a command still running. Anything idle for a day is forgotten.
-- The pane opens when a session starts; `/team` opens it again.
+- The pane opens when a session starts; `/team` opens it again, and `/team help` lists its commands.
 
 The output line reads the file Claude Code writes each background command's output to. That file
 is not part of the mod API, so a later Claude Code version may leave the line out.

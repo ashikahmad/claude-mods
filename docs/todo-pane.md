@@ -24,6 +24,9 @@ with no branch and no commit ranges.
   anywhere and follows branch switches.
 - **Sort** in the pane's header turns on sort mode: ▲ ▼ move a task one place, and at a group's
   edge into the next group (empty ones too). **Done** turns it off.
+- **Hide Done** hides done and skipped items (**Show Done** brings them back). **Clear Done…** asks
+  before it removes them: **All**, or **Keep Last 5**. In the desktop app a group's heading has its own
+  Clear Done on hover.
 - Claude is told where the list is, reads it when asked about progress and edits it when asked.
 
 - The pane has a field to add an item (start it with `#group` to pick a group) and a progress bar.
@@ -31,9 +34,9 @@ with no branch and no commit ranges.
   and the progress at a glance.
 
 Commands: `/todo` (open the pane), `/todo add [#group] <text>` (`add!` for the top; the last group
-by default), `/todo group <name>`, `/todo start|half|done|reset <n>`, `/todo mv <n> <to>|#group`,
-`/todo edit <n> <text>`,
-`/todo rm <n>`, `/todo open`, `/todo path`.
+by default), `/todo group <name>`, `/todo start|half|done|skip|reset <n>`, `/todo mv <n> <to>|#group`,
+`/todo edit <n> <text>`, `/todo rm <n>`, `/todo clear [#group] [keep <n>]` (remove done and skipped
+items), `/todo open`, `/todo path`, `/todo help`.
 
 ## What it reads
 

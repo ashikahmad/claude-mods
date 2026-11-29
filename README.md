@@ -53,7 +53,8 @@ claude plugin install progress-band --marketplace ashikahmad/claude-mods
 They also load in the desktop app's Code tab. To update: `claude plugin marketplace update claude-mods`,
 then `claude plugin update <mod>@claude-mods`. To remove: `claude plugin uninstall <mod>@claude-mods`.
 
-The mods run on your machine and send nothing anywhere; each doc says what its mod reads.
+The mods run on your machine and send nothing anywhere, except team-pane when you turn on its
+optional model classifier; each doc says what its mod reads and sends.
 
 ## License
 
