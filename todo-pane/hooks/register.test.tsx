@@ -22,7 +22,6 @@ function fakeHost(
   files: Map<string, string>,
   head: { sha: string },
   where = { cwd: '/src/wt/x', isGit: true },
-  hasClock = false,
 ) {
   on('process.run', (_: any, e: any) => {
     const argv: string[] = e.argv
@@ -30,7 +29,7 @@ function fakeHost(
     if (argv[0] === 'git' && !where.isGit) return { value: { exitCode: 128, stdout: '', stderr: 'not a git repository' } }
     if (argv.includes('--short')) return { value: { exitCode: 0, stdout: `${head.sha}\n`, stderr: '' } }
     if (argv[0] === 'git')
-      return { value: { exitCode: 0, stdout: '/src/app/.git\n/src/wt/x\nfeature/x\n', stderr: '' } }
+      return { value: { exitCode: 0, stdout: '/src/app/.git\n/src/wt/x\nfeature/x\n/src/app/.git/worktrees/x\n', stderr: '' } }
     return { value: { exitCode: 0, stdout: '', stderr: '' } }
   })
   on('session.cwd', () => ({ value: where.cwd }))
@@ -43,9 +42,13 @@ function fakeHost(
   })
   on('command.register', () => ({ value: { command: 'todo' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
-  if (!hasClock) on('clock.every', () => ({ value: {} }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('command.run', () => ({ text: '' }))
+  // What settings hooks answer when none is configured.
+  on('classic.SessionStart', () => ({}))
+  on('classic.FileChanged', () => ({}))
+  on('classic.CwdChanged', () => ({}))
+  on('classic.Stop', () => ({}))
 }
 
 test('commands keep the markdown and the commits an item covers', async ($, on) => {
@@ -121,10 +124,9 @@ test('skip marks an item won\u2019t do: crossed out, out of the count, and a pre
   expect(files.get(PATH)).toBe('- [ ] Three\n')
 })
 
-test('after /clear empties the state, the next poll shows the unchanged file again', async ($, on) => {
+test('after /clear empties the state, the next look shows the unchanged file again', async ($, on) => {
   const files = new Map([[PATH, '- [ ] One\n']])
-  const clock = mock.clock(on)
-  fakeHost(on, files, { sha: 'ddddddd' }, undefined, true)
+  fakeHost(on, files, { sha: 'ddddddd' })
   // What a /clear leaves: the session's view back at its start, until the plugin writes it again.
   let isCleared = false
   on('state.get', async (_: any, e: any, next: any) => {
@@ -138,7 +140,7 @@ test('after /clear empties the state, the next poll shows the unchanged file aga
   await $.session.start({ cwd: '/src/wt/x', surface: 'terminal', isInteractive: true })
 
   isCleared = true
-  await clock.advance(2000)
+  await $.classic.Stop({ stop_hook_active: false })
   expect(isCleared).toBe(false)
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
@@ -433,3 +435,25 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.unmount()
   })
 }
+
+test('no polling: the engine watches the list, its folder and HEAD, and a change is read once', async ($, on) => {
+  const files = new Map([[PATH, '- [ ] One\n']])
+  const clock = mock.clock(on)
+  fakeHost(on, files, { sha: 'eeeeeee' })
+  await $.session.start({ cwd: '/src/wt/x', surface: 'desktop', isInteractive: true })
+  const started = await $.classic.SessionStart({ source: 'startup' })
+  expect(started.watchPaths).toEqual([
+    '/home/me/Documents/ClaudeToDos/app',
+    PATH,
+    '/src/app/.git/worktrees/x/HEAD',
+  ])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  files.set(PATH, '- [ ] One\n- [ ] Two\n')
+  // Time alone reads nothing.
+  await clock.advance(60_000)
+  expect(await ui.find({ type: 'Text', text: /Two/ })).toBeFalsy()
+  await $.classic.FileChanged({ file_path: PATH, event: 'change' })
+  expect((await ui.find({ type: 'Text', text: /Two/ }))?.text).toBe('2. Two')
+  await ui.unmount()
+})

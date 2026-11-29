@@ -14,13 +14,13 @@ import type { ClearScope, TodoItem, TodoState, TodoView } from '../types'
 //
 // Order is priority. `## Name` headings group the items under them. A trailing
 // `abc1234..` (started) or `abc1234..def5678` (done) names the commits an item
-// covers. Lines indented under an item are its notes. The pane polls the file,
-// so edits from anywhere show up. A press on a box ticks it; Start (on hover) makes an item current.
+// covers. Lines indented under an item are its notes. The engine watches the list's
+// folder and the worktree's HEAD, so edits from anywhere and branch switches show up
+// with no polling. A press on a box ticks it; Start (on hover) makes an item current.
 
 const PANE = 'todo'
 const TITLE = 'ToDo'
 const FOLDER = 'Documents/ClaudeToDos'
-const POLL_MS = 2000
 
 const view = atom({ plugin: 'todo-pane', key: 'view' } as const, { groups: [], items: [] } as TodoView, {
   shape: 'view-2',
@@ -54,8 +54,11 @@ const GLYPH: Record<TodoState, string> = { ' ': '⬜', '*': '▶️', '/': '⏸�
 /** Done or skipped: nothing left to do. Hide and Clear treat both alike. */
 const isClosed = (state: TodoState) => state === 'x' || state === '-'
 
-/** `branch` is undefined and `head` empty outside a git repository. */
-type Place = { path: string; repo: string; branch?: string; top: string; head: string }
+/**
+ * `branch` is undefined and `head` empty outside a git repository. `headFile` is the
+ * worktree's own `HEAD`, which a branch switch rewrites.
+ */
+type Place = { path: string; repo: string; branch?: string; top: string; head: string; headFile?: string }
 /**
  * `groups` in file order; each item names its own (undefined: above the first heading).
  * `intros` keeps lines between a heading and its first item.
@@ -171,7 +174,7 @@ async function locate($: EngineInterface): Promise<Place | undefined> {
   }
   const cwd = await $.session.cwd()
   const ran = await $.process.run(
-    ['git', 'rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel', '--abbrev-ref', 'HEAD'],
+    ['git', 'rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel', '--abbrev-ref', 'HEAD', '--absolute-git-dir'],
     { cwd },
   )
   if (ran.exitCode !== 0) {
@@ -180,7 +183,7 @@ async function locate($: EngineInterface): Promise<Place | undefined> {
     const repo = top.split('/').pop() || 'root'
     return { path: `${home}/${FOLDER}/${repo}/todo.md`, repo, top, head: '' }
   }
-  const [common, top, abbrev] = ran.stdout.trim().split('\n')
+  const [common, top, abbrev, gitDir] = ran.stdout.trim().split('\n')
   const headRan = await $.process.run(['git', 'rev-parse', '--short', 'HEAD'], { cwd })
   const head = headRan.exitCode === 0 ? headRan.stdout.trim() : ''
   // The main repository's folder names the repo, so every worktree shares it.
@@ -188,7 +191,16 @@ async function locate($: EngineInterface): Promise<Place | undefined> {
   const repo = parts[parts.length - 1] || 'repo'
   const branch = abbrev === 'HEAD' ? 'detached' : abbrev
   const path = `${home}/${FOLDER}/${repo}/${branch.replaceAll('/', '__')}.md`
-  return { path, repo, branch, top, head }
+  return { path, repo, branch, top, head, headFile: gitDir ? `${gitDir}/HEAD` : undefined }
+}
+
+/**
+ * What the engine watches for this session: the list's folder (an edit, or a new branch's
+ * list), the list itself, and the worktree's HEAD (a branch switch).
+ */
+function watchPaths(place: Place): string[] {
+  const folder = place.path.slice(0, place.path.lastIndexOf('/'))
+  return [folder, place.path, ...(place.headFile ? [place.headFile] : [])]
 }
 
 // -----------------------------------------------------------------------------
@@ -473,10 +485,35 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'todo', description: 'Your ToDo list for this repo and branch, or this folder (/todo help)' })
     await refresh($, true)
-    $.clock.every(POLL_MS, () => {
-      void refresh($)
-    })
     void $.ui.open({ id: PANE, title: TITLE })
+    return next(e)
+  })
+
+  // The engine watches what the session's start names and raises FileChanged when one
+  // changes: the list is read again then, and only then. Only SessionStart can name them.
+  on('classic.SessionStart', async ($, e, next) => {
+    const answered = await next(e)
+    const place = await refresh($, true)
+    if (!place) return answered
+    return { ...answered, watchPaths: [...(answered.watchPaths ?? []), ...watchPaths(place)] }
+  })
+
+  // A changed file may be another hook's; refresh reads the list again only when its file changed.
+  on('classic.FileChanged', async ($, e, next) => {
+    await refresh($)
+    return next(e)
+  })
+
+  // A new folder can mean another repo or branch.
+  on('classic.CwdChanged', async ($, e, next) => {
+    await refresh($)
+    return next(e)
+  })
+
+  // A safety net where nothing is watched (a mod loaded after the session started, as a hot
+  // reload does, never saw SessionStart): one look at the end of each turn.
+  on('classic.Stop', async ($, e, next) => {
+    await refresh($)
     return next(e)
   })
 
