@@ -56,7 +56,7 @@ main chat), each subagent and teammate, and the background commands each of them
 The output line reads the file Claude Code writes each background command's output to. That file
 is not part of the mod API, so a later Claude Code version may leave the line out.
 
-## What it reads
+## What it reads and sends
 
 - It runs on your machine, inside Claude Code, and sends nothing anywhere, except with
   `classify-by model`: then the start of each agent's brief goes to a small Claude model, through

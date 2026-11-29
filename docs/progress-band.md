@@ -30,7 +30,7 @@ to four bars.
 **A watcher runs a command.** Anything that can write a `.json` file into the progress folder can
 make the band run a command every second, as you. Keep those folders, and any you watch, yours alone.
 
-## What it reads
+## What it reads and sends
 
 - It runs on your machine, inside Claude Code, and sends nothing anywhere.
 - It reads its progress folders. A **watcher** file in one of them makes it run a
