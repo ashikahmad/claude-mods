@@ -17,8 +17,9 @@ with no branch and no commit ranges.
 ```
 
 - Order is priority. `## Name` headings group the items under them. Lines indented under an item are its notes.
-- An item's notes show as one line under it, cut to fit. The › after its title shows them all, wrapped to the
-  pane's width (⌄ folds them again); in the list and in the NOW card alike.
+- An item's notes show as one line under it, cut to fit. The ▷ after its title shows them all, wrapped to the
+  pane's width (▽ folds them again); in the list and in the NOW card alike. **Expand All** in the pane's header
+  opens every one in the list (**Collapse All** folds them); the NOW card keeps its own.
 - Starting an item records HEAD; finishing it records the commit range it covers.
 - Click an item's box to tick it done (or back to to do). `/todo skip <n>` (or ⏭ Skip on hover in the
   desktop app) marks an item won't do: it shows ⏭️ crossed out and leaves the progress count. In the desktop app, hover a row for

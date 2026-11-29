@@ -555,13 +555,22 @@ export const register: Register = on => {
       const key = noteKey(item, id === 'now')
       await update($, expanded, keys => (keys.includes(key) ? keys.filter(k => k !== key) : [...keys, key]))
     }
+    // Toggle all: the list's descriptions only; the NOW card keeps its own.
+    const allKeys = current.items.filter(item => firstNote(item) !== undefined).map(item => noteKey(item, false))
+    const isAllOpen = allKeys.length > 0 && allKeys.every(key => open.has(key))
+    const toggleAll = async () => {
+      await update($, expanded, keys =>
+        isAllOpen ? keys.filter(key => !allKeys.includes(key)) : [...new Set([...keys, ...allKeys])],
+      )
+    }
+    /** Outlined triangles: light enough at body size, and they sit centred on the line. */
+    const triangle = (isDown: boolean) => (isDown ? '▽' : '▷')
     /** The toggle after a title: only where there is a description to show or hide. */
     const notesToggle = (item: TodoItem, id: string) =>
       firstNote(item) !== undefined && (
-        <Box flexShrink={0}>
+        <Box flexShrink={0} marginLeft={1}>
           <Button key={`todo-notes-${id}`} plain dimColor onPress={toggleNotes(item, id)}>
-            {/* Chevrons at body size: caption-size triangles read as specks in the desktop app, full ones as too heavy. */}
-            <Text>{isOpen(item, id) ? ' ⌄' : ' ›'}</Text>
+            <Text>{triangle(isOpen(item, id))}</Text>
           </Button>
         </Box>
       )
@@ -716,6 +725,11 @@ export const register: Register = on => {
                   ⇅ Sort
                 </Button>
               )}
+              {!sorting && allKeys.length > 0 && (
+                <Button key="todo-expand" plain dimColor onPress={toggleAll}>
+                  {isAllOpen ? `${triangle(false)} Collapse All` : `${triangle(true)} Expand All`}
+                </Button>
+              )}
               {!sorting && done > 0 && (
                 <Button key="todo-hide" plain dimColor onPress={async () => void (await update($, hideDone, was => !was))}>
                   {hiding ? '◉ Show Done' : '◌ Hide Done'}
@@ -821,7 +835,7 @@ export const register: Register = on => {
                         </Text>
                       </Box>
                       {notesToggle(item, String(i))}
-                      {/* After the chevron, so the chevron stays next to the title it opens. */}
+                      {/* After the triangle, so the triangle stays next to the title it opens. */}
                       {isNow && (
                         <Box flexShrink={0}>
                           <Text size="caption" color="claude">{'  in progress'}</Text>

@@ -299,6 +299,8 @@ test('terminal: no hover Start control', async ($, on) => {
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ key: 'todo-start-0' })).toBeFalsy()
+  // No descriptions, no Expand All.
+  expect(await ui.find({ key: 'todo-expand' })).toBeFalsy()
   await ui.unmount()
 })
 
@@ -413,6 +415,17 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await ui.findAll({ type: 'Text', text: /^more now/ })).toHaveLength(1)
     await ui.press({ key: 'todo-notes-2' })
     expect(await ui.findAll({ type: 'Text', text: /^more now/ })).toHaveLength(2)
+    // Expand All opens the list's descriptions; Collapse All folds them. The NOW card keeps its own.
+    await ui.press({ key: 'todo-notes-now' }) // the card closed again
+    expect((await ui.find({ key: 'todo-expand' }))?.text).toMatch(/Expand All$/)
+    await ui.press({ key: 'todo-expand' })
+    expect(await ui.findAll({ type: 'Text', text: /^second/ })).toHaveLength(1)
+    expect(await ui.findAll({ type: 'Text', text: /^more now/ })).toHaveLength(1)
+    expect((await ui.find({ key: 'todo-expand' }))?.text).toMatch(/Collapse All$/)
+    await ui.press({ key: 'todo-notes-now' }) // the card open
+    await ui.press({ key: 'todo-expand' })
+    expect(await ui.find({ type: 'Text', text: /^second/ })).toBeFalsy()
+    expect(await ui.findAll({ type: 'Text', text: /^more now/ })).toHaveLength(1)
     // Opening a description leaves the file as it was.
     expect(files.get(PATH)).toBe('- [ ] One\n  first line\n  second line\n    - a sub-point\n- [ ] Two\n- [*] Three\n  now note\n  more now\n')
     await ui.unmount()
