@@ -44,8 +44,9 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
   Clear Done on hover. A group that clearing empties goes too.
 - The list and its folder are watched from the session's start, so an edit made anywhere (Claude, your
   editor, another session) shows at once, with no refresh button. The pane also looks again at the end of
-  each turn and when it takes the keyboard. A mod loaded after the session started (a `/reload-plugins`)
-  is watched from the next session; until then those two looks keep it current.
+  each turn and when it takes the keyboard. Where todo-pane was installed, updated or reloaded after the
+  session started, nothing is watched yet: until a new session, the pane looks at the file every 2
+  seconds while it is open (one check of the file's modified time; it reads the file only when that changed).
 - Claude is told where the list is, reads it when asked about progress, edits it when asked, and keeps it
   current while it works on items from it.
 - The pane has a field to add an item (start it with `@group` to pick a group; the last group otherwise)

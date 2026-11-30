@@ -38,7 +38,11 @@ function fakeHost(
   on('process.hookEnv', () => ({ value: { CLAUDE_PROJECT_DIR: where.project } }))
   on('session.cwd', () => ({ value: where.cwd }))
   on('fs.exists', (_: any, e: any) => ({ value: files.has(e.path) || [...files.keys()].some(k => k.startsWith(`${e.path}/`)) }))
-  on('fs.stat', (_: any, e: any) => ({ value: { kind: 'file', size: 1, mtimeMs: files.get(e.path)!.length, isLink: false } }))
+  const counts = { stat: 0 }
+  on('fs.stat', (_: any, e: any) => {
+    counts.stat += 1
+    return { value: { kind: 'file', size: 1, mtimeMs: files.get(e.path)!.length, isLink: false } }
+  })
   on('fs.read', (_: any, e: any) => {
     if (broken.has(e.path)) throw new Error('EIO: boom')
     return { value: files.get(e.path) }
@@ -54,13 +58,18 @@ function fakeHost(
   }))
   on('command.register', () => ({ value: { command: 'todo' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
+  // The pane is open unless a test closes it.
+  const panes = { isOpen: true }
+  on('ui.panes', () => ({
+    value: panes.isOpen ? [{ id: 'todo', title: 'ToDo', isShown: true, isFocused: false, isPlaced: true }] : [],
+  }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('command.run', () => ({ text: '' }))
   // What settings hooks answer when none is configured.
   on('classic.SessionStart', () => ({}))
   on('classic.FileChanged', () => ({}))
   on('classic.Stop', () => ({}))
-  return { ran }
+  return { ran, panes, counts }
 }
 
 test('commands keep the markdown; the file is named for the start folder', async ($, on) => {
@@ -471,6 +480,54 @@ test('the engine watches the list and its folder from the start; a change is rea
   // Watched, so there is no refresh button: the header has Open File alone.
   expect(await ui.find({ key: 'todo-refresh' })).toBeFalsy()
   expect(await ui.find({ key: 'todo-open' })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('loaded after the session started, nothing is watched: it looks every 2 s while the pane is open', async ($, on) => {
+  const files = new Map([[PATH, '- [ ] One\n']])
+  const clock = mock.clock(on)
+  const { panes } = fakeHost(on, files)
+  // An install, an update or a reload mid-session: the module starts, but no SessionStart reaches it.
+  await $.session.start({ cwd: '/src/app', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
+  files.set(PATH, '- [ ] One\n- [ ] Two\n')
+  await clock.advance(1_000)
+  expect(await ui.find({ type: 'Text', text: /Two/ })).toBeFalsy()
+  await clock.advance(1_000)
+  expect((await ui.find({ type: 'Text', text: /Two/ }))?.text).toBe('2. Two')
+
+  // A list moved in from elsewhere shows the same way.
+  files.set(PATH, '- [ ] One\n- [ ] Two\n- [ ] Moved in\n')
+  await clock.advance(2_000)
+  expect((await ui.find({ type: 'Text', text: /Moved in/ }))?.text).toBe('3. Moved in')
+
+  // No look while the pane is closed: the file isn't touched.
+  panes.isOpen = false
+  files.set(PATH, '- [ ] Closed meanwhile\n')
+  await clock.advance(10_000)
+  expect(await ui.find({ type: 'Text', text: /Closed meanwhile/ })).toBeFalsy()
+  panes.isOpen = true
+  await clock.advance(2_000)
+  expect((await ui.find({ type: 'Text', text: /Closed meanwhile/ }))?.text).toBe('1. Closed meanwhile')
+  await ui.unmount()
+})
+
+test('once a session starts with the watch, the timed look stops', async ($, on) => {
+  const files = new Map([[PATH, '- [ ] One\n']])
+  const clock = mock.clock(on)
+  const { counts } = fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'desktop', isInteractive: true })
+  await $.classic.SessionStart({ source: 'startup' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const before = counts.stat
+  files.set(PATH, '- [ ] One\n- [ ] Two\n')
+  await clock.advance(20_000)
+  // Watched: time alone looks at nothing; a change the engine reports is read.
+  expect(counts.stat).toBe(before)
+  expect(await ui.find({ type: 'Text', text: /Two/ })).toBeFalsy()
+  await $.classic.FileChanged({ file_path: PATH, event: 'change' })
+  expect((await ui.find({ type: 'Text', text: /Two/ }))?.text).toBe('2. Two')
   await ui.unmount()
 })
 

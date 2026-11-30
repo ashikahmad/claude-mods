@@ -14,8 +14,10 @@ import type { ClearScope, TodoItem, TodoState, TodoView } from '../types'
 // Order is priority. `## Name` headings group the items under them, and `#tag` in an item's
 // text tags it. Lines indented under an item are its notes. The engine watches the list and its
 // folder from the session's start, so an edit from anywhere shows at once, with no button to
-// press; the end of each turn and the pane taking the keyboard look again too. A press on a box
-// ticks it; Start (on hover) makes an item current.
+// press; the end of each turn and the pane taking the keyboard look again too. Where this module
+// never saw the session start (installed, updated or reloaded mid-session), nothing is watched:
+// then it looks at the file every couple of seconds while its pane is open, until a session
+// starts with the watch. A press on a box ticks it; Start (on hover) makes an item current.
 
 const PANE = 'todo'
 const TITLE = 'ToDo'
@@ -275,6 +277,37 @@ let lastPath = ''
 let lastMtime = -1
 /** Whether the pane had the keyboard when last drawn. */
 let wasFocused = false
+
+/** How often the file is looked at while nothing watches it. */
+const UNWATCHED_LOOK_MS = 2000
+/** Set once this module named the list to the engine's watch, at the session's start. */
+let isWatched = false
+/** The look on a timer while unwatched; undefined once watched, or before the session starts. */
+let unwatchedLook: { cancel: () => void } | undefined
+
+/**
+ * Starts looking at the file on a timer, unless the engine watches it. One `stat` a look, and a
+ * read only when its modified time changed; no look while the pane is closed.
+ */
+function lookWhileUnwatched($: EngineInterface) {
+  if (isWatched || unwatchedLook) return
+  unwatchedLook = $.clock.every(UNWATCHED_LOOK_MS, () => {
+    void (async () => {
+      if (isWatched) return stopUnwatchedLook()
+      try {
+        if (!(await $.ui.panes()).some(pane => pane.id === PANE)) return
+        await refresh($)
+      } catch {
+        // A failed look is tried again at the next tick.
+      }
+    })()
+  })
+}
+
+function stopUnwatchedLook() {
+  unwatchedLook?.cancel()
+  unwatchedLook = undefined
+}
 
 /** Reads the list when its file changed, or always with `force`. */
 async function refresh($: EngineInterface, force = false): Promise<void> {
@@ -552,6 +585,8 @@ export const register: Register = (on, options) => {
     await $.command.register({ name: 'todo', description: 'Your ToDo list for this folder (/todo help)' })
     await refresh($, true)
     void $.ui.open({ id: PANE, title: TITLE })
+    // This runs on every load, a mid-session one included; SessionStart, which stops it, doesn't.
+    lookWhileUnwatched($)
     return next(e)
   })
 
@@ -561,6 +596,8 @@ export const register: Register = (on, options) => {
     const answered = await next(e)
     await makeListsDir($)
     const place = await locate($)
+    isWatched = true
+    stopUnwatchedLook()
     return { ...answered, watchPaths: [...(answered.watchPaths ?? []), listsDir(), place.path] }
   })
 
@@ -570,8 +607,7 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  // A safety net where nothing is watched (a mod loaded after the session started, as a hot
-  // reload does, never saw SessionStart): one look at the end of each turn.
+  // A look at the end of each turn too, for what the watch or the timer missed.
   on('classic.Stop', async ($, e, next) => {
     await refresh($)
     return next(e)

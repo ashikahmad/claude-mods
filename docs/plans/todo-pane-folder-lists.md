@@ -1,6 +1,6 @@
 # todo-pane: folder lists, tags and search
 
-Status: built in 0.8.0, 2026-11-30. Replaces the git-keyed lists of 0.7.x. This page records what was
+Status: built in 0.8.0, 2026-11-30; the unwatched look added in 0.8.1. Replaces the git-keyed lists of 0.7.x. This page records what was
 decided and what changed on the way; [docs/todo-pane.md](../todo-pane.md) describes how it works.
 
 ## Why
@@ -18,7 +18,7 @@ leaves room for tags and search.
 | Where lists live | `listsFolder` setting (`userConfig`), default `~/ClaudeToDos` (macOS keeps Claude’s file tools out of `~/Documents`), `~` expanded, made at the session's start if missing. Changing it doesn't move existing lists; its description says so. |
 | File name | Claude-style slug of the full path: `/Users/me/WORK/app` → `-Users-me-WORK-app.md` (each character but a letter or digit → `-`), as in `~/.claude/projects`. A repo's worktree lists sort next to its own. |
 | Another file | Dropped. Planned as `/todo use <path>` and a `use_list` tool; built, then removed. Other todo formats (Obsidian and the like) wouldn't draw the same in both places, and the pane is for the tasks at hand, not documentation. Claude copies tasks in when asked. |
-| Refreshing | Watched. `classic.SessionStart` makes the lists folder and names it and the list as `watchPaths`; `classic.FileChanged` refreshes. Also one look at `classic.Stop` (for a mod loaded mid-session, which never saw SessionStart) and when the pane takes the keyboard. Each look is one `fs.stat`, and a read only when the modified time changed. No timer, no refresh button. |
+| Refreshing | Watched. `classic.SessionStart` makes the lists folder and names it and the list as `watchPaths`; `classic.FileChanged` refreshes. Also one look at `classic.Stop` and when the pane takes the keyboard. A module that never saw SessionStart (installed, updated or reloaded mid-session) has no watch: from `session.start`, which runs on every load, it looks every 2 s on `$.clock.every` while its pane is open, and stops once a SessionStart names the watch. Each look is one `fs.stat`, and a read only when the modified time changed. No refresh button. |
 | Groups | `@group` in add, mv and clear. `#` always means a tag. |
 | Tags | `#tag` in the title or notes, left in the text as written. All tags are one colour, blue (the `ide` theme key), and nothing else in the pane is blue. Also drawn as buttons on a line under the title: a thin blue `single` border on the desktop (which draws its native button label uncoloured), blue `#tag` in the terminal. `#123` and text in backticks are not tags. |
 | Filter | Pressing a tag adds it to the filter; several tags narrow (an item must have all). Pressing a tag in the filter row removes it. |
@@ -65,4 +65,6 @@ leaves room for tags and search.
 - The terminal pane handles the search and add fields side by side (in the test kit; Tab between them in a
   real terminal is still to check).
 - The pane is redrawn when it gains focus (`isFocused`), so it looks at the file then.
-- Only SessionStart can name what the engine watches, so the watch starts with a session, not a reload.
+- Only SessionStart can name what the engine watches, so the watch starts with a session, not a reload. Lists
+  migrated into `~/ClaudeToDos` didn't show live in sessions started before the watch; 0.8.1's timed look
+  covers that until those sessions restart.
