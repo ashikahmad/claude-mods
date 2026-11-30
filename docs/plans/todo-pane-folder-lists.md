@@ -20,7 +20,7 @@ leaves room for tags and search.
 | Another file | Dropped. Planned as `/todo use <path>` and a `use_list` tool; built, then removed. Other todo formats (Obsidian and the like) wouldn't draw the same in both places, and the pane is for the tasks at hand, not documentation. Claude copies tasks in when asked. |
 | Refreshing | Watched. `classic.SessionStart` makes the lists folder and names it and the list as `watchPaths`; `classic.FileChanged` refreshes. Also one look at `classic.Stop` and when the pane takes the keyboard. A module that never saw SessionStart (installed, updated or reloaded mid-session) has no watch: from `session.start`, which runs on every load, it looks every 2 s on `$.clock.every` while its pane is open, and stops once a SessionStart names the watch. Each look is one `fs.stat`, and a read only when the modified time changed. No refresh button. |
 | Groups | `@group` in add, mv and clear. `#` always means a tag. |
-| Tags | `#tag` in the title or notes, left in the text as written. All tags are one colour, blue (the `ide` theme key), and nothing else in the pane is blue. Also drawn as buttons on a line under the title: a thin blue `single` border on the desktop (which draws its native button label uncoloured), blue `#tag` in the terminal. `#123` and text in backticks are not tags. |
+| Tags | `#tag` in the title or notes, left in the text as written, uncoloured (coloured there until 0.9.2; the buttons show them already). The buttons are blue (the `ide` theme key), and nothing else in the pane is blue. Drawn as buttons on a line under the title: a thin blue `single` border on the desktop (which draws its native button label uncoloured), blue `#tag` in the terminal. `#123` and text in backticks are not tags. |
 | Filter | Pressing a tag adds it to the filter; several tags narrow (an item must have all). Pressing a tag in the filter row removes it. |
 | Search | Case-insensitive match on the title and notes (which covers tags). Combined with the filter, both must match. Behind a ⌕ Search button in the header (0.9.0), so the field takes no room until wanted; a filter shows it too. The button is a toggle, selected while the field shows; closing ends the search and the filter, so nothing filters out of sight. ✕ clears the text. |
 | Descriptions | ▷ / ▽ starts the description line, in one place on every row. A Button can't sit inside a Text, so beside a wrapped title it couldn't follow the last word. On the desktop it is pulled back half a cell (`DESKTOP_BUTTON_INSET`, as in team-pane). |
@@ -60,8 +60,9 @@ leaves room for tags and search.
 
 ## Later (not in this change)
 
-- Saving re-formats the whole file (merges duplicate headings, drops blank lines between items, reads
-  `##` in code blocks as groups). Patch only changed lines.
+- Adding, moving, removing and clearing re-format the whole file (merge repeated headings, drop blank
+  lines between items, read `##` in a top-level code block as a group). Patch only changed lines. State
+  changes already do (0.9.2): they rewrite one character on each changed line.
 - Two items with the same title in one group open and close their notes together (the key is group and title).
 - The README's screenshots still show 0.7 (branch in the header, commit ranges).
 

@@ -57,8 +57,9 @@ const TAG = /(^|\s)#([A-Za-z][\w-]*)/g
 /** Code spans: a `#` inside one is not a tag. */
 const CODE = /`[^`]*`/g
 /**
- * Every tag is blue, and in this pane blue means a tag: nothing else is drawn in it. A theme key,
- * so it reads on light and dark.
+ * The tag buttons' colour, blue: in this pane blue means a tag, and nothing else is drawn in it. In a
+ * title or notes a tag is plain text, as written, since its button shows it already. A theme key, so it
+ * reads on light and dark.
  */
 const TAG_COLOR = 'ide'
 
@@ -83,7 +84,14 @@ type Place = { path: string; folder: string }
  * `groups` in file order; each item names its own (undefined: above the first heading).
  * `intros` keeps lines between a heading and its first item.
  */
-type Doc = { preamble: string[]; groups: string[]; intros: Record<string, string[]>; items: TodoItem[] }
+type Doc = {
+  preamble: string[]
+  groups: string[]
+  intros: Record<string, string[]>
+  items: TodoItem[]
+  /** Each parsed item's line in the file, for a change that rewrites only that line. */
+  lineOf?: Map<TodoItem, number>
+}
 
 // -----------------------------------------------------------------------------
 // Markdown
@@ -94,9 +102,11 @@ function parse(text: string): Doc {
   const groups: string[] = []
   const intros: Record<string, string[]> = {}
   const items: TodoItem[] = []
+  const lineOf = new Map<TodoItem, number>()
   let group: string | undefined
   let started = false
-  for (const line of text.replace(/\s+$/, '').split(/\r?\n/)) {
+  // Only the end is trimmed, so a line's number is its number in the file.
+  for (const [n, line] of text.replace(/\s+$/, '').split(/\r?\n/).entries()) {
     const heading = GROUP.exec(line)
     if (heading) {
       group = heading[1]
@@ -109,7 +119,9 @@ function parse(text: string): Doc {
     if (found) {
       started = true
       const state = (found[1] === 'X' ? 'x' : found[1]) as TodoState
-      items.push({ state, text: found[2], notes: [], group })
+      const item: TodoItem = { state, text: found[2], notes: [], group }
+      items.push(item)
+      lineOf.set(item, n)
     } else if (items.length > 0 && items[items.length - 1].group === group) {
       items[items.length - 1].notes.push(line)
     } else if (started && group !== undefined) {
@@ -123,7 +135,7 @@ function parse(text: string): Doc {
     while (item.notes.length > 0 && item.notes[item.notes.length - 1].trim() === '') item.notes.pop()
   }
   for (const name of groups) trimBlanks(intros[name])
-  return { preamble, groups, intros, items }
+  return { preamble, groups, intros, items, lineOf }
 }
 
 function trimBlanks(lines: string[]) {
@@ -190,23 +202,6 @@ function tagsIn(text: string): string[] {
 
 /** An item's tags, from its title and its notes. */
 const tagsOf = (item: TodoItem) => tagsIn([item.text, ...item.notes].join('\n'))
-
-/** Text in pieces: plain runs, and the tags in it, to colour them. */
-function splitTags(text: string): { text: string; tag?: string }[] {
-  const code = [...text.matchAll(CODE)].map(m => [m.index!, m.index! + m[0].length] as const)
-  const inCode = (at: number) => code.some(([from, to]) => at >= from && at < to)
-  const pieces: { text: string; tag?: string }[] = []
-  let at = 0
-  for (const match of text.matchAll(TAG)) {
-    const start = match.index! + match[1].length
-    if (inCode(start)) continue
-    if (start > at) pieces.push({ text: text.slice(at, start) })
-    pieces.push({ text: `#${match[2]}`, tag: match[2].toLowerCase() })
-    at = start + match[2].length + 1
-  }
-  if (at < text.length) pieces.push({ text: text.slice(at) })
-  return pieces
-}
 
 /** Whether an item shows under the search text and the tag filter. */
 function matches(item: TodoItem, query: string, tags: readonly string[]): boolean {
@@ -384,6 +379,39 @@ function pick(doc: Doc, i: number, seen: Seen | undefined): number | string {
 }
 
 /**
+ * As `change`, for an edit that only sets states: it rewrites the state character on each line whose
+ * item changed, and leaves every other byte of the file as written (blank lines, repeated headings,
+ * code blocks, line endings). `change` writes the whole list back in its own format.
+ */
+async function changeStates($: EngineInterface, edit: (doc: Doc) => string | void): Promise<string> {
+  try {
+    const place = await locate($)
+    if (!(await $.fs.exists(place.path))) return change($, edit)
+    const text = await $.fs.read(place.path)
+    const doc = parse(text)
+    const before = doc.items.map(item => item.state)
+    const problem = edit(doc)
+    if (problem) {
+      await refresh($)
+      return problem
+    }
+    // Split on \n alone: a \r stays at its line's end, so joining gives the file back byte for byte.
+    const lines = text.split('\n')
+    for (const [i, item] of doc.items.entries()) {
+      if (item.state === before[i]) continue
+      const n = doc.lineOf?.get(item)
+      if (n === undefined || !ITEM.test(lines[n].replace(/\r$/, ''))) throw new Error(`line of “${item.text}” not found`)
+      lines[n] = `${lines[n].slice(0, 3)}${item.state}${lines[n].slice(4)}`
+    }
+    await $.fs.write(place.path, lines.join('\n'))
+    await refresh($, true)
+    return ''
+  } catch (error) {
+    return `Couldn’t change the list: ${error}`
+  }
+}
+
+/**
  * Moves item `i` one place up (-1) or down (+1). At the edge of its group it crosses into
  * the neighbouring group (empty ones included), landing at that group's near end.
  */
@@ -501,7 +529,7 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
     case 'reset': {
       let title = ''
       let at = 0
-      const said = await change($, doc => {
+      const said = await changeStates($, doc => {
         const i = numbered(rest[0], doc)
         if (typeof i === 'string') return i
         title = doc.items[i].text
@@ -705,7 +733,7 @@ export const register: Register = (on, options) => {
       const seen = seenAt(i)
       return async () => {
         await say(
-          await change($, doc => {
+          await changeStates($, doc => {
             const at = pick(doc, i, seen)
             if (typeof at === 'string') return at
             setState(doc.items[at], to(doc.items[at].state), doc)
@@ -777,9 +805,6 @@ export const register: Register = (on, options) => {
         isAllOpen ? keys.filter(key => !allKeys.includes(key)) : [...new Set([...keys, ...allKeys])],
       )
     }
-    /** Text with its tags coloured, as written: no background, nothing hidden. */
-    const tagged = (text: string) =>
-      splitTags(text).map(piece => (piece.tag ? <Text color={TAG_COLOR}>{piece.text}</Text> : piece.text))
     /**
      * A tag as a button: coloured `#tag` in the terminal. A desktop draws its own native button
      * and leaves the label uncoloured, so there a thin blue border carries it, with
@@ -857,12 +882,12 @@ export const register: Register = (on, options) => {
             {isShown ? (
               allNotes(item).map((line, n) => (
                 <Text key={`todo-note-${id}-${n}`} size="caption" dimColor wrap="wrap">
-                  {tagged(line)}
+                  {line}
                 </Text>
               ))
             ) : (
               <Text size="caption" dimColor wrap="truncate-end">
-                {tagged(first)}
+                {first}
               </Text>
             )}
           </Box>
@@ -1018,7 +1043,7 @@ export const register: Register = (on, options) => {
               <Box flexShrink={1}>
                 <Text weight="semibold">
                   <Text dimColor tabular>{`${now + 1}. `}</Text>
-                  {tagged(nowItem.text)}
+                  {nowItem.text}
                 </Text>
               </Box>
             </Box>
@@ -1171,7 +1196,7 @@ export const register: Register = (on, options) => {
                         <Box flexShrink={1}>
                           <Text dimColor={isDone} weight={isNow ? 'semibold' : undefined}>
                             <Text dimColor tabular>{`${i + 1}. `}</Text>
-                            {isSkipped ? <Text strikethrough>{item.text}</Text> : tagged(item.text)}
+                            {isSkipped ? <Text strikethrough>{item.text}</Text> : item.text}
                           </Text>
                         </Box>
                         {isNow && (

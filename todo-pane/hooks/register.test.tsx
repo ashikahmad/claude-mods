@@ -105,7 +105,8 @@ test('a hand-written file keeps its notes and other lines', async ($, on) => {
 
   await $.command.run({ command: 'todo', args: 'half 1' })
 
-  expect(files.get(PATH)).toBe('# Mine\n\nSome intro.\n\n- [/] One\n  a note\n- [x] Two `1234567`\n')
+  // A state change touches only its line: Two keeps its capital X.
+  expect(files.get(PATH)).toBe('# Mine\n\nSome intro.\n\n- [/] One\n  a note\n- [X] Two `1234567`\n')
 })
 
 test('the pane lists the items, and a press on a box ticks it and unticks it', async ($, on) => {
@@ -561,18 +562,15 @@ test('the listsFolder setting picks where lists are kept, and is what is watched
 })
 
 for (const surface of ['terminal', 'desktop'] as const) {
-  test(`${surface}: tags stay in the text, coloured, and show as buttons under the title`, async ($, on) => {
+  test(`${surface}: tags stay in the text as plain text, and show as buttons under the title`, async ($, on) => {
     const files = new Map([[PATH, '- [ ] Fix the branch switching #bug and #ios\n  see #123 and `#notatag`\n- [ ] Plain\n']])
     fakeHost(on, files)
     await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
 
     const ui = await $.ui.mount({ ...PANE, surface })
-    // The title reads as written; its tags are coloured, with no background.
+    // The title reads as written, its tags plain: the only #bug drawn on its own is its button's.
     expect((await ui.find({ type: 'Text', text: /branch switching/ }))?.text).toBe('1. Fix the branch switching #bug and #ios')
-    const inline = (await ui.findAll({ type: 'Text', text: /^#bug$/ })) as any[]
-    expect(inline.length).toBeGreaterThan(0)
-    expect(inline[0].props.color).toBeTruthy()
-    expect(inline[0].props.backgroundColor).toBeUndefined()
+    expect(await ui.findAll({ type: 'Text', text: /^#bug$/ })).toHaveLength(1)
     // The row's text column may shrink below its one-line description, so the title wraps.
     const column = ((await ui.findAll({ type: 'Box' })) as any[]).find(box => box.props.minWidth === 0)
     expect(column?.props).toMatchObject({ flexGrow: 1, flexShrink: 1, flexDirection: 'column' })
@@ -768,7 +766,7 @@ test('terminal: the search and add fields work side by side', async ($, on) => {
   await ui.unmount()
 })
 
-test('every tag is blue: text, button and border alike', async ($, on) => {
+test('every tag button is blue, text and border alike; in the title tags are plain', async ($, on) => {
   const files = new Map([[PATH, '- [ ] Tags #ui #desktop #terminal #tag\n']])
   fakeHost(on, files)
   await $.session.start({ cwd: '/src/app', surface: 'desktop', isInteractive: true })
@@ -777,8 +775,8 @@ test('every tag is blue: text, button and border alike', async ($, on) => {
   for (const tag of ['ui', 'desktop', 'terminal', 'tag']) {
     expect(((await ui.find({ key: `todo-tag-0-${tag}-chip` })) as any)?.props.borderColor).toBe('ide')
     const texts = (await ui.findAll({ type: 'Text', text: new RegExp(`^#${tag}$`) })) as any[]
-    expect(texts.length).toBe(2) // in the title, and on its button
-    for (const text of texts) expect(text.props.color).toBe('ide')
+    expect(texts.length).toBe(1) // on its button only
+    expect(texts[0].props.color).toBe('ide')
   }
   await ui.unmount()
 })
@@ -911,4 +909,60 @@ test('/todo <verb> <n> means the item the pane showed as n, when the file change
   const gone = await $.command.run({ command: 'todo', args: 'rm 1' })
   expect(files.get(PATH)).toBe('- [ ] Other\n- [x] Two\n')
   expect(gone.text).toMatch(/One/)
+})
+
+// A state change (tick, Start, Skip, Mark Done, /todo start|half|done|skip|reset) rewrites only the
+// state character on the lines it changes: the rest of a hand-written file stays as written.
+const HAND = [
+  '# Mine',
+  '',
+  '```',
+  '## not a group',
+  '```',
+  '',
+  '## A',
+  '- [ ] One',
+  '',
+  '- [X] Two',
+  '',
+  '## B',
+  '- [*] Three',
+  '',
+  '## A',
+  '- [ ] Four',
+  '',
+].join('\n')
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface}: a press that only changes states keeps the rest of the file as written`, async ($, on) => {
+    const files = new Map([[PATH, HAND]])
+    fakeHost(on, files)
+    await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const one = await ui.find({ type: 'Text', text: /One$/ })
+    const i = Number(String(one?.text).split('.')[0]) - 1
+    await ui.press({ key: `todo-${i}` })
+    expect(files.get(PATH)).toBe(HAND.replace('- [ ] One', '- [x] One'))
+    await ui.unmount()
+  })
+}
+
+test('/todo state commands keep the file as written; starting one makes the current one half-done in place', async ($, on) => {
+  const files = new Map([[PATH, HAND]])
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  // Numbers are the file's: One is 1, Three (the current one) is 3.
+  const started = await $.command.run({ command: 'todo', args: 'start 1' })
+  expect(started.text).toBe('start: 1. One')
+  expect(files.get(PATH)).toBe(HAND.replace('- [ ] One', '- [*] One').replace('- [*] Three', '- [/] Three'))
+  await $.command.run({ command: 'todo', args: 'skip 1' })
+  expect(files.get(PATH)).toBe(HAND.replace('- [ ] One', '- [-] One').replace('- [*] Three', '- [/] Three'))
+})
+
+test('a state change keeps Windows line endings', async ($, on) => {
+  const files = new Map([[PATH, '- [ ] One\r\n\r\n- [ ] Two\r\n']])
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'todo', args: 'done 2' })
+  expect(files.get(PATH)).toBe('- [ ] One\r\n\r\n- [x] Two\r\n')
 })

@@ -22,7 +22,7 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
 
 - Order is priority. `## Name` headings group the items under them. Lines indented under an item are its notes.
 - `#tag` anywhere in an item's title or notes tags it (`#123` and text in backticks don't). Tags stay in the
-  text as written, in blue, and show again as buttons on a line under the title: outlined in blue in the
+  text as written, uncoloured, and show as buttons on a line under the title: outlined in blue in the
   desktop app, blue `#tag` in the terminal. In the pane, blue means a tag.
 - An item's notes show as one line under it, cut to fit, with ▷ at its start: pressing it shows them all,
   wrapped to the pane's width (▽ folds them again), in the list and in the NOW card alike. **Expand All**
@@ -49,6 +49,10 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
   each turn and when it takes the keyboard. Where todo-pane was installed, updated or reloaded after the
   session started, nothing is watched yet: until a new session, the pane looks at the file every 2
   seconds while it is open (one check of the file's modified time; it reads the file only when that changed).
+- Ticking, starting, skipping and the `/todo` state commands change only the state between the brackets, on
+  that item's line (and the line of an item that was current), so the rest of the file stays as you wrote it.
+  Adding, moving, removing and clearing write the list back in the pane's own format: one blank line before
+  each heading, a heading used twice merged into one.
 - The file can change while you look at it (Claude, your editor, another session). A press, or a number in
   `/todo`, means the item the pane showed, wherever that item is in the file now. If it's gone, or now
   there twice, nothing changes and the pane says why.
