@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-const PATH = '/home/me/Documents/ClaudeToDos/app/feature__x.md'
+const PATH = '/home/me/ClaudeToDos/-src-app.md'
 
 const PANE = {
   plugin: 'todo-pane',
@@ -16,30 +16,42 @@ const PANE = {
   },
 } as const
 
-/** A fake host: HOME, a worktree of repo "app" on branch feature/x, and one file system. */
+/** A fake host: HOME, a session started in /src/app, and one file system. */
 function fakeHost(
   on: any,
   files: Map<string, string>,
-  head: { sha: string },
-  where = { cwd: '/src/wt/x', isGit: true },
+  where = { project: '/src/app', cwd: '/src/app' },
+  broken = new Set<string>(),
 ) {
+  const ran: string[][] = []
   on('process.run', (_: any, e: any) => {
     const argv: string[] = e.argv
+    ran.push(argv)
     if (argv[0] === 'printenv') return { value: { exitCode: 0, stdout: '/home/me\n', stderr: '' } }
-    if (argv[0] === 'git' && !where.isGit) return { value: { exitCode: 128, stdout: '', stderr: 'not a git repository' } }
-    if (argv.includes('--short')) return { value: { exitCode: 0, stdout: `${head.sha}\n`, stderr: '' } }
-    if (argv[0] === 'git')
-      return { value: { exitCode: 0, stdout: '/src/app/.git\n/src/wt/x\nfeature/x\n/src/app/.git/worktrees/x\n', stderr: '' } }
+    if (argv[0] === 'mv') {
+      const [from, to] = argv.slice(-2)
+      files.set(to, files.get(from)!)
+      files.delete(from)
+    }
     return { value: { exitCode: 0, stdout: '', stderr: '' } }
   })
+  on('process.hookEnv', () => ({ value: { CLAUDE_PROJECT_DIR: where.project } }))
   on('session.cwd', () => ({ value: where.cwd }))
-  on('fs.exists', (_: any, e: any) => ({ value: files.has(e.path) }))
+  on('fs.exists', (_: any, e: any) => ({ value: files.has(e.path) || [...files.keys()].some(k => k.startsWith(`${e.path}/`)) }))
   on('fs.stat', (_: any, e: any) => ({ value: { kind: 'file', size: 1, mtimeMs: files.get(e.path)!.length, isLink: false } }))
-  on('fs.read', (_: any, e: any) => ({ value: files.get(e.path) }))
+  on('fs.read', (_: any, e: any) => {
+    if (broken.has(e.path)) throw new Error('EIO: boom')
+    return { value: files.get(e.path) }
+  })
   on('fs.write', (_: any, e: any) => {
     files.set(e.path, e.text)
     return { value: undefined }
   })
+  on('fs.list', (_: any, e: any) => ({
+    value: [...files.keys()]
+      .filter(k => k.startsWith(`${e.path}/`) && !k.slice(e.path.length + 1).includes('/'))
+      .map(k => ({ name: k.slice(e.path.length + 1), kind: 'file', size: 1, mtimeMs: 1, isLink: false })),
+  }))
   on('command.register', () => ({ value: { command: 'todo' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
@@ -47,33 +59,31 @@ function fakeHost(
   // What settings hooks answer when none is configured.
   on('classic.SessionStart', () => ({}))
   on('classic.FileChanged', () => ({}))
-  on('classic.CwdChanged', () => ({}))
   on('classic.Stop', () => ({}))
+  return { ran }
 }
 
-test('commands keep the markdown and the commits an item covers', async ($, on) => {
+test('commands keep the markdown; the file is named for the start folder', async ($, on) => {
   const files = new Map<string, string>()
-  const head = { sha: 'aaaaaaa' }
-  fakeHost(on, files, head)
-  await $.session.start({ cwd: '/src/wt/x', surface: 'terminal', isInteractive: true })
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
 
   await $.command.run({ command: 'todo', args: 'add Write the parser' })
   await $.command.run({ command: 'todo', args: 'add Add tests' })
   await $.command.run({ command: 'todo', args: 'add! Ship it' })
   await $.command.run({ command: 'todo', args: 'start 2' })
-  head.sha = 'bbbbbbb'
   await $.command.run({ command: 'todo', args: 'done 2' })
   await $.command.run({ command: 'todo', args: 'start 3' })
   await $.command.run({ command: 'todo', args: 'start 1' })
   await $.command.run({ command: 'todo', args: 'mv 3 2' })
 
   const text = files.get(PATH)!
-  expect(text.startsWith('# ToDo · app @ feature/x\n')).toBe(true)
+  expect(text.startsWith('# ToDo · app\n\nFolder: /src/app\n')).toBe(true)
   expect(text.endsWith(
     [
-      '- [*] Ship it `bbbbbbb..`',
-      '- [/] Add tests `bbbbbbb..`',
-      '- [x] Write the parser `aaaaaaa..bbbbbbb`',
+      '- [*] Ship it',
+      '- [/] Add tests',
+      '- [x] Write the parser',
       '',
     ].join('\n'),
   )).toBe(true)
@@ -81,8 +91,8 @@ test('commands keep the markdown and the commits an item covers', async ($, on) 
 
 test('a hand-written file keeps its notes and other lines', async ($, on) => {
   const files = new Map([[PATH, '# Mine\n\nSome intro.\n\n- [ ] One\n  a note\n- [X] Two `1234567`\n']])
-  fakeHost(on, files, { sha: 'ccccccc' })
-  await $.session.start({ cwd: '/src/wt/x', surface: 'terminal', isInteractive: true })
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
 
   await $.command.run({ command: 'todo', args: 'half 1' })
 
@@ -91,8 +101,8 @@ test('a hand-written file keeps its notes and other lines', async ($, on) => {
 
 test('the pane lists the items, and a press on a box ticks it and unticks it', async ($, on) => {
   const files = new Map([[PATH, '- [ ] One\n- [x] Two\n']])
-  fakeHost(on, files, { sha: 'ddddddd' })
-  await $.session.start({ cwd: '/src/wt/x', surface: 'terminal', isInteractive: true })
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await ui.find({ type: 'Text', text: /One/ }))?.text).toBe('1. One')
@@ -105,8 +115,8 @@ test('the pane lists the items, and a press on a box ticks it and unticks it', a
 
 test('skip marks an item won\u2019t do: crossed out, out of the count, and a press reopens it', async ($, on) => {
   const files = new Map([[PATH, '- [x] One\n- [ ] Two\n- [ ] Three\n']])
-  fakeHost(on, files, { sha: 'eeeeeee' })
-  await $.session.start({ cwd: '/src/wt/x', surface: 'terminal', isInteractive: true })
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
 
   await $.command.run({ command: 'todo', args: 'skip 3' })
   expect(files.get(PATH)).toBe('- [x] One\n- [ ] Two\n- [-] Three\n')
@@ -126,7 +136,7 @@ test('skip marks an item won\u2019t do: crossed out, out of the count, and a pre
 
 test('after /clear empties the state, the next look shows the unchanged file again', async ($, on) => {
   const files = new Map([[PATH, '- [ ] One\n']])
-  fakeHost(on, files, { sha: 'ddddddd' })
+  fakeHost(on, files)
   // What a /clear leaves: the session's view back at its start, until the plugin writes it again.
   let isCleared = false
   on('state.get', async (_: any, e: any, next: any) => {
@@ -137,7 +147,7 @@ test('after /clear empties the state, the next look shows the unchanged file aga
     if (e.key === 'view') isCleared = false
     return next(e)
   })
-  await $.session.start({ cwd: '/src/wt/x', surface: 'terminal', isInteractive: true })
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
 
   isCleared = true
   await $.classic.Stop({ stop_hook_active: false })
@@ -168,13 +178,13 @@ test('groups: headings round-trip, add and mv find a group by a word', async ($,
       '',
     ].join('\n'),
   ]])
-  fakeHost(on, files, { sha: 'eeeeeee' })
-  await $.session.start({ cwd: '/src/wt/x', surface: 'terminal', isInteractive: true })
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
 
-  await $.command.run({ command: 'todo', args: 'add #parser Parser two' })
+  await $.command.run({ command: 'todo', args: 'add @parser Parser two' })
   await $.command.run({ command: 'todo', args: 'add Docs two' })
   await $.command.run({ command: 'todo', args: 'group Later' })
-  await $.command.run({ command: 'todo', args: 'mv 1 #later' })
+  await $.command.run({ command: 'todo', args: 'mv 1 @later' })
   await $.command.run({ command: 'todo', args: 'mv 4 2' })
 
   expect(files.get(PATH)).toBe(
@@ -202,8 +212,8 @@ test('groups: headings round-trip, add and mv find a group by a word', async ($,
 
 test('the pane shows each group with its done count', async ($, on) => {
   const files = new Map([[PATH, '## Alpha\n- [x] A1\n- [ ] A2\n\n## Beta\n- [ ] B1\n']])
-  fakeHost(on, files, { sha: 'fffffff' })
-  await $.session.start({ cwd: '/src/wt/x', surface: 'terminal', isInteractive: true })
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await ui.find({ type: 'Text', text: /^Alpha/ }))?.text).toBe('Alpha')
@@ -213,12 +223,12 @@ test('the pane shows each group with its done count', async ($, on) => {
 })
 
 for (const surface of ['terminal', 'desktop'] as const) {
-  test(`${surface}: the header says TODO: repo (branch)`, async ($, on) => {
-    fakeHost(on, new Map([[PATH, '- [ ] One\n']]), { sha: '1111111' })
-    await $.session.start({ cwd: '/src/wt/x', surface, isInteractive: true })
+  test(`${surface}: the header says TODO: folder`, async ($, on) => {
+    fakeHost(on, new Map([[PATH, '- [ ] One\n']]))
+    await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
 
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect((await ui.find({ type: 'Text', text: /^TODO: / }))?.text).toBe('TODO: app (feature/x)')
+    expect((await ui.find({ type: 'Text', text: /^TODO: / }))?.text).toBe('TODO: app')
     await ui.unmount()
   })
 }
@@ -226,8 +236,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
 for (const surface of ['terminal', 'desktop'] as const) {
   test(`${surface}: the field adds an item and shows a progress bar`, async ($, on) => {
     const files = new Map([[PATH, '## Alpha\n- [x] A1\n']])
-    fakeHost(on, files, { sha: '1111111' })
-    await $.session.start({ cwd: '/src/wt/x', surface, isInteractive: true })
+    fakeHost(on, files)
+    await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
 
     const ui = await $.ui.mount({ ...PANE, surface })
     expect(await ui.find({ type: 'Text', text: /^1 of 1 done$/ })).toBeTruthy()
@@ -244,9 +254,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
 }
 
 test('desktop widget: a glance at the current and next item, no buttons', async ($, on) => {
-  const files = new Map([[PATH, '- [x] Old\n- [*] Now `2222222..`\n- [ ] Later\n']])
-  fakeHost(on, files, { sha: '2222222' })
-  await $.session.start({ cwd: '/src/wt/x', surface: 'desktop', isInteractive: true })
+  const files = new Map([[PATH, '- [x] Old\n- [*] Now\n- [ ] Later\n']])
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'desktop', isInteractive: true })
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, placement: 'widget' } })
   // The current item carries its number, as the list and the /todo commands give it.
@@ -256,48 +266,38 @@ test('desktop widget: a glance at the current and next item, no buttons', async 
   await ui.unmount()
 })
 
-for (const surface of ['terminal', 'desktop'] as const) {
-  test(`${surface}: outside git the folder names the list`, async ($, on) => {
-    const files = new Map<string, string>()
-    fakeHost(on, files, { sha: '' }, { cwd: '/src/notes', isGit: false })
-    await $.session.start({ cwd: '/src/notes', surface, isInteractive: true })
-
-    await $.command.run({ command: 'todo', args: 'add Plain item' })
-    await $.command.run({ command: 'todo', args: 'start 1' })
-    await $.command.run({ command: 'todo', args: 'done 1' })
-    const path = '/home/me/Documents/ClaudeToDos/notes/todo.md'
-    expect(files.get(path)!.startsWith('# ToDo · notes\n\nFolder: /src/notes\n')).toBe(true)
-    expect(files.get(path)!.endsWith('- [x] Plain item\n')).toBe(true)
-
-    const ui = await $.ui.mount({ ...PANE, surface })
-    expect((await ui.find({ type: 'Text', text: /^TODO: / }))?.text).toBe('TODO: notes (no git)')
-    await ui.unmount()
-  })
-}
+test('a cd doesn\u2019t change the list; a branch never named it', async ($, on) => {
+  const files = new Map([[PATH, '- [ ] One\n']])
+  const where = { project: '/src/app', cwd: '/src/app' }
+  fakeHost(on, files, where)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  where.cwd = '/src/app/sub'
+  await $.command.run({ command: 'todo', args: 'add Two' })
+  expect(files.get(PATH)).toBe('- [ ] One\n- [ ] Two\n')
+  expect((await $.command.run({ command: 'todo', args: 'path' })).text).toBe(PATH)
+})
 
 test('desktop: Start makes an item current, the NOW card finishes it, notes show', async ($, on) => {
   const files = new Map([[PATH, '- [ ] One\n  why it matters\n- [ ] Two\n']])
-  const head = { sha: '3333333' }
-  fakeHost(on, files, head)
-  await $.session.start({ cwd: '/src/wt/x', surface: 'desktop', isInteractive: true })
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'desktop', isInteractive: true })
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect((await ui.find({ type: 'Text', text: /^why/ }))?.text).toBe('why it matters')
   // The box shows its emoji, not a label in its place.
   expect((await ui.find({ key: 'todo-1' }))?.text).toBe('⬜')
   await ui.press({ key: 'todo-start-0' })
-  expect(files.get(PATH)).toBe('- [*] One `3333333..`\n  why it matters\n- [ ] Two\n')
+  expect(files.get(PATH)).toBe('- [*] One\n  why it matters\n- [ ] Two\n')
   expect(await ui.find({ key: 'todo-start-0' })).toBeFalsy()
-  head.sha = '4444444'
   await ui.press({ key: 'todo-now-done' })
-  expect(files.get(PATH)).toBe('- [x] One `3333333..4444444`\n  why it matters\n- [ ] Two\n')
+  expect(files.get(PATH)).toBe('- [x] One\n  why it matters\n- [ ] Two\n')
   await ui.unmount()
 })
 
 test('terminal: no hover Start control', async ($, on) => {
   const files = new Map([[PATH, '- [ ] One\n']])
-  fakeHost(on, files, { sha: '5555555' })
-  await $.session.start({ cwd: '/src/wt/x', surface: 'terminal', isInteractive: true })
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ key: 'todo-start-0' })).toBeFalsy()
@@ -309,8 +309,8 @@ test('terminal: no hover Start control', async ($, on) => {
 for (const surface of ['terminal', 'desktop'] as const) {
   test(`${surface}: sort mode moves tasks within and across groups`, async ($, on) => {
     const files = new Map([[PATH, '## A\n- [ ] a1\n- [ ] a2\n\n## B\n- [ ] b1\n\n## C\n']])
-    fakeHost(on, files, { sha: '6666666' })
-    await $.session.start({ cwd: '/src/wt/x', surface, isInteractive: true })
+    fakeHost(on, files)
+    await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
 
     const ui = await $.ui.mount({ ...PANE, surface })
     expect(await ui.find({ key: 'todo-up-0' })).toBeFalsy()
@@ -335,10 +335,10 @@ for (const surface of ['terminal', 'desktop'] as const) {
 test('clear removes done items: everywhere, in one group, or keeping the last few; an emptied group goes', async ($, on) => {
   const start = '## A\n- [x] a1\n- [x] a2\n\n## B\n- [x] b1\n- [ ] b2\n- [x] b3\n\n## C\n'
   const files = new Map([[PATH, start]])
-  fakeHost(on, files, { sha: '7777777' })
-  await $.session.start({ cwd: '/src/wt/x', surface: 'terminal', isInteractive: true })
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
 
-  await $.command.run({ command: 'todo', args: 'clear #B keep 1' })
+  await $.command.run({ command: 'todo', args: 'clear @B keep 1' })
   expect(files.get(PATH)).toBe('## A\n- [x] a1\n- [x] a2\n\n## B\n- [ ] b2\n- [x] b3\n\n## C\n')
   await $.command.run({ command: 'todo', args: 'clear keep 2' })
   expect(files.get(PATH)).toBe('## A\n- [x] a2\n\n## B\n- [ ] b2\n- [x] b3\n\n## C\n')
@@ -351,8 +351,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
   test(`${surface}: Hide Done folds done items; Clear Done asks first`, async ($, on) => {
     const lines = ['## A', ...[1, 2, 3, 4, 5, 6].map(n => `- [x] d${n}`), '- [ ] open']
     const files = new Map([[PATH, lines.join('\n') + '\n']])
-    fakeHost(on, files, { sha: '8888888' })
-    await $.session.start({ cwd: '/src/wt/x', surface, isInteractive: true })
+    fakeHost(on, files)
+    await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
 
     const ui = await $.ui.mount({ ...PANE, surface })
     await ui.press({ key: 'todo-hide' })
@@ -382,8 +382,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
 test('desktop: a group heading clears only its own done items', async ($, on) => {
   const files = new Map([[PATH, '## A\n- [x] a1\n- [ ] a2\n\n## B\n- [x] b1\n']])
-  fakeHost(on, files, { sha: '9999999' })
-  await $.session.start({ cwd: '/src/wt/x', surface: 'desktop', isInteractive: true })
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'desktop', isInteractive: true })
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await ui.press({ key: 'todo-clear-group-A' })
@@ -394,10 +394,10 @@ test('desktop: a group heading clears only its own done items', async ($, on) =>
 })
 
 for (const surface of ['terminal', 'desktop'] as const) {
-  test(`${surface}: the toggle after a title shows the whole description, wrapped`, async ($, on) => {
+  test(`${surface}: the ▷ that starts a description shows it whole, wrapped`, async ($, on) => {
     const files = new Map([[PATH, '- [ ] One\n  first line\n  second line\n    - a sub-point\n- [ ] Two\n- [*] Three\n  now note\n  more now\n']])
-    fakeHost(on, files, { sha: '7777777' })
-    await $.session.start({ cwd: '/src/wt/x', surface, isInteractive: true })
+    fakeHost(on, files)
+    await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
 
     const ui = await $.ui.mount({ ...PANE, surface })
     // No description, no toggle. The current item has one in its row and one in the NOW card.
@@ -405,8 +405,19 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await ui.find({ key: 'todo-notes-2' })).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: /^second/ })).toBeFalsy()
 
-    // A space each side of the glyph, for more to press.
-    expect((await ui.find({ key: 'todo-notes-0' }))?.text).toBe(' ▷ ')
+    // The toggle starts the description's line, a space after it; the title's line has none.
+    expect((await ui.find({ key: 'todo-notes-0' }))?.text).toBe('▷ ')
+    const boxes = (await ui.findAll({ type: 'Box' })) as any[]
+    const around = boxes
+      .map(box => JSON.stringify(box))
+      .filter(text => text.includes('"todo-notes-0"'))
+      .sort((a, b) => a.length - b.length)
+    const line = around.find(text => text.includes('first line'))!
+    expect(line).toBeTruthy()
+    expect(line.includes('One')).toBe(false)
+    // On the desktop its box is pulled back half a cell, the inset the desktop gives a button's label.
+    const toggleBox = boxes.find(box => JSON.stringify(box) === around[0])
+    expect(toggleBox?.props.marginLeft).toBe(surface === 'desktop' ? -0.5 : 0)
     await ui.press({ key: 'todo-notes-0' })
     expect((await ui.find({ type: 'Text', text: /^first/ }))?.props.wrap).toBe('wrap')
     expect((await ui.find({ type: 'Text', text: /^second/ }))?.text).toBe('second line')
@@ -436,24 +447,259 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 }
 
-test('no polling: the engine watches the list, its folder and HEAD, and a change is read once', async ($, on) => {
+test('the engine watches the list and its folder from the start; a change is read then, not on a timer', async ($, on) => {
   const files = new Map([[PATH, '- [ ] One\n']])
   const clock = mock.clock(on)
-  fakeHost(on, files, { sha: 'eeeeeee' })
-  await $.session.start({ cwd: '/src/wt/x', surface: 'desktop', isInteractive: true })
+  const { ran } = fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'desktop', isInteractive: true })
   const started = await $.classic.SessionStart({ source: 'startup' })
-  expect(started.watchPaths).toEqual([
-    '/home/me/Documents/ClaudeToDos/app',
-    PATH,
-    '/src/app/.git/worktrees/x/HEAD',
-  ])
-
+  expect(started.watchPaths).toEqual(['/home/me/ClaudeToDos', PATH])
+  // The folder is made first, so it can be watched before the first list is written.
+  expect(ran.some(argv => argv.join(' ') === 'mkdir -p /home/me/ClaudeToDos')).toBe(true)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
   files.set(PATH, '- [ ] One\n- [ ] Two\n')
-  // Time alone reads nothing.
   await clock.advance(60_000)
   expect(await ui.find({ type: 'Text', text: /Two/ })).toBeFalsy()
   await $.classic.FileChanged({ file_path: PATH, event: 'change' })
   expect((await ui.find({ type: 'Text', text: /Two/ }))?.text).toBe('2. Two')
+
+  files.set(PATH, '- [ ] One\n- [ ] Two\n- [ ] Three\n')
+  await $.classic.Stop({ stop_hook_active: false })
+  expect((await ui.find({ type: 'Text', text: /Three/ }))?.text).toBe('3. Three')
+
+  // Watched, so there is no refresh button: the header has Open File alone.
+  expect(await ui.find({ key: 'todo-refresh' })).toBeFalsy()
+  expect(await ui.find({ key: 'todo-open' })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('there is no other list file: /todo use is gone, and no tool to load one', async ($, on) => {
+  const files = new Map([[PATH, '- [ ] Folder item\n'], ['/src/app/notes/mine.md', '- [ ] Mine\n']])
+  let registered = 0
+  on('tool.register', () => {
+    registered += 1
+    return { value: { tool: 'x' } }
+  })
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  expect(registered).toBe(0)
+  const said = (await $.command.run({ command: 'todo', args: 'use notes/mine.md' })).text
+  expect(said).not.toContain('/todo use')
+  expect(said).toContain('/todo add')
+  expect((await $.command.run({ command: 'todo', args: 'path' })).text).toBe(PATH)
+})
+
+test('the listsFolder setting picks where lists are kept, and is what is watched', { options: { listsFolder: '~/lists' } }, async ($, on) => {
+  const files = new Map<string, string>()
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  expect((await $.classic.SessionStart({ source: 'startup' })).watchPaths).toEqual(['/home/me/lists', '/home/me/lists/-src-app.md'])
+  await $.command.run({ command: 'todo', args: 'add One' })
+  expect(files.get('/home/me/lists/-src-app.md')!.endsWith('- [ ] One\n')).toBe(true)
+})
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface}: tags stay in the text, coloured, and show as buttons under the title`, async ($, on) => {
+    const files = new Map([[PATH, '- [ ] Fix the branch switching #bug and #ios\n  see #123 and `#notatag`\n- [ ] Plain\n']])
+    fakeHost(on, files)
+    await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
+
+    const ui = await $.ui.mount({ ...PANE, surface })
+    // The title reads as written; its tags are coloured, with no background.
+    expect((await ui.find({ type: 'Text', text: /branch switching/ }))?.text).toBe('1. Fix the branch switching #bug and #ios')
+    const inline = (await ui.findAll({ type: 'Text', text: /^#bug$/ })) as any[]
+    expect(inline.length).toBeGreaterThan(0)
+    expect(inline[0].props.color).toBeTruthy()
+    expect(inline[0].props.backgroundColor).toBeUndefined()
+    // The row's text column may shrink below its one-line description, so the title wraps.
+    const column = ((await ui.findAll({ type: 'Box' })) as any[]).find(box => box.props.minWidth === 0)
+    expect(column?.props).toMatchObject({ flexGrow: 1, flexShrink: 1, flexDirection: 'column' })
+    // The tag line: one button per tag; #123 and code are not tags.
+    expect(await ui.find({ key: 'todo-tag-0-bug' })).toBeTruthy()
+    expect(await ui.find({ key: 'todo-tag-0-ios' })).toBeTruthy()
+    expect(await ui.find({ key: 'todo-tag-0-123' })).toBeFalsy()
+    expect(await ui.find({ key: 'todo-tag-0-notatag' })).toBeFalsy()
+    expect(await ui.find({ key: 'todo-tag-1-bug' })).toBeFalsy()
+    // On desktop a thin blue border, no padding of its own; the terminal draws coloured text alone.
+    expect((await ui.find({ key: 'todo-tag-0-bug' }))?.text).toBe('#bug')
+    const chip = (await ui.find({ key: 'todo-tag-0-bug-chip' })) as any
+    if (surface === 'desktop') {
+      expect(chip?.props).toMatchObject({ borderStyle: 'single', paddingX: 0, paddingY: 0 })
+      expect(chip?.props.borderColor).toBeTruthy()
+    } else {
+      expect(chip).toBeFalsy()
+    }
+    await ui.unmount()
+  })
+}
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface}: search and the tag filter narrow the list; numbers stay; no sorting meanwhile`, async ($, on) => {
+    const files = new Map([[PATH, '- [ ] Fix login #bug #ios\n- [ ] Write docs\n  about #ios setup\n\n## Later\n- [ ] Polish #bug\n\n## Empty\n']])
+    fakeHost(on, files)
+    await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ key: 'todo-sort' })).toBeTruthy()
+
+    // A tag from a row's tag line filters; a description's tag counts too.
+    await ui.press({ key: 'todo-tag-0-ios' })
+    expect((await ui.find({ type: 'Text', text: /Write docs/ }))?.text).toBe('2. Write docs')
+    expect(await ui.find({ type: 'Text', text: /Polish/ })).toBeFalsy()
+    expect(await ui.find({ type: 'Text', text: /^Filter:$/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /^Tap a tag to remove it from the filter$/ })).toBeTruthy()
+    expect((await ui.findAll({ type: 'Text', text: /^No match here$/ })).length).toBe(2)
+    expect(await ui.find({ key: 'todo-sort' })).toBeFalsy()
+    // Two tags: an item must have both.
+    await ui.press({ key: 'todo-tag-0-bug' })
+    expect(await ui.find({ type: 'Text', text: /Write docs/ })).toBeFalsy()
+    expect((await ui.find({ type: 'Text', text: /Fix login/ }))?.text).toBe('1. Fix login #bug #ios')
+    // A tap in the filter row removes that tag.
+    await ui.press({ key: 'todo-filter-bug' })
+    await ui.press({ key: 'todo-filter-ios' })
+    expect(await ui.find({ type: 'Text', text: /^Filter:$/ })).toBeFalsy()
+    expect(await ui.find({ type: 'Text', text: /Polish/ })).toBeTruthy()
+
+    // Search: title and description, any case; the number is the file's.
+    expect(await ui.find({ key: 'todo-search-clear' })).toBeFalsy()
+    await ui.input({ key: 'todo-search-0', text: 'POLISH', kind: 'change' })
+    expect((await ui.find({ type: 'Text', text: /Polish/ }))?.text).toBe('3. Polish #bug')
+    expect(await ui.find({ type: 'Text', text: /Fix login/ })).toBeFalsy()
+    await ui.input({ key: 'todo-search-0', text: 'setup', kind: 'change' })
+    expect((await ui.find({ type: 'Text', text: /Write docs/ }))?.text).toBe('2. Write docs')
+    // ✕ clears it.
+    await ui.press({ key: 'todo-search-clear' })
+    expect(await ui.find({ key: 'todo-search-1' })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /Fix login/ })).toBeTruthy()
+
+    // Adding an item a search would hide clears the search.
+    await ui.input({ key: 'todo-search-1', text: 'login', kind: 'change' })
+    await ui.input({ key: 'todo-add-0', text: 'New thing' })
+    expect((await ui.find({ type: 'Text', text: /New thing/ }))?.text).toBe('4. New thing')
+    expect(files.get(PATH)).toContain('## Empty\n- [ ] New thing\n')
+    await ui.unmount()
+  })
+}
+
+test('a worktree with no list yet offers its repo’s per-branch lists from before, and moves one here', async ($, on) => {
+  const WT = '/src/app/.claude/worktrees/x'
+  const OLD = '/home/me/Documents/ClaudeToDos/app/claude__x.md'
+  const HERE = '/home/me/ClaudeToDos/-src-app--claude-worktrees-x.md'
+  const files = new Map([[OLD, '- [ ] From before\n'], ['/home/me/Documents/ClaudeToDos/app/main.md', '- [ ] Main\n']])
+  const { ran } = fakeHost(on, files, { project: WT, cwd: WT })
+  await $.session.start({ cwd: WT, surface: 'desktop', isInteractive: true })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ key: `todo-old-${OLD}` }))?.text).toBe('↘ claude/x')
+  expect(await ui.find({ key: 'todo-old-/home/me/Documents/ClaudeToDos/app/main.md' })).toBeTruthy()
+  await ui.press({ key: `todo-old-${OLD}` })
+  // mv makes no folder, so the lists folder is made first.
+  const moveAt = ran.findIndex(argv => argv[0] === 'mv')
+  expect(ran.slice(0, moveAt).some(argv => argv.join(' ') === 'mkdir -p /home/me/ClaudeToDos')).toBe(true)
+  expect(files.get(HERE)).toBe('- [ ] From before\n')
+  expect(files.has(OLD)).toBe(false)
+  expect((await ui.find({ type: 'Text', text: /From before/ }))?.text).toBe('1. From before')
+  expect(await ui.find({ key: 'todo-old-/home/me/Documents/ClaudeToDos/app/main.md' })).toBeFalsy()
+  await ui.unmount()
+})
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface}: a list with only skipped items can still be hidden and cleared`, async ($, on) => {
+    const files = new Map([[PATH, '- [-] Skipped\n- [ ] Open\n']])
+    fakeHost(on, files)
+    await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ key: 'todo-hide' })).toBeTruthy()
+    await ui.press({ key: 'todo-clear' })
+    await ui.press({ key: 'todo-clear-all' })
+    expect(files.get(PATH)).toBe('- [ ] Open\n')
+    await ui.unmount()
+  })
+}
+
+test('a file with Windows line endings reads', async ($, on) => {
+  fakeHost(on, new Map([[PATH, '- [ ] One\r\n- [x] Two\r\n']]))
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /One/ }))?.text).toBe('1. One')
+  expect((await ui.find({ type: 'Text', text: /Two/ }))?.text).toBe('2. Two')
+  await ui.unmount()
+})
+
+test('a failed read is tried again: the next look reads the unchanged file', async ($, on) => {
+  const files = new Map([[PATH, '- [ ] One\n']])
+  const broken = new Set([PATH])
+  fakeHost(on, files, undefined, broken)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  broken.clear()
+  await $.classic.Stop({ stop_hook_active: false })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /One/ }))?.text).toBe('1. One')
+  await ui.unmount()
+})
+
+test('/todo open opens an existing file as it is; rm says what it removed', async ($, on) => {
+  const odd = '- [ ]  One\n\n\n- [ ] Two\n'
+  const files = new Map([[PATH, odd]])
+  const { ran } = fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  expect((await $.command.run({ command: 'todo', args: 'open' })).text).toBe(`Opened ${PATH}`)
+  expect(files.get(PATH)).toBe(odd)
+  expect(ran.some(argv => argv[0] === 'open' && argv[1] === PATH)).toBe(true)
+  expect((await $.command.run({ command: 'todo', args: 'rm 2' })).text).toBe('Removed 2. Two')
+})
+
+test('taking the keyboard looks at the file again', async ($, on) => {
+  const files = new Map([[PATH, '- [ ] One\n']])
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.unmount()
+  files.set(PATH, '- [ ] One\n- [ ] Two\n')
+  const focused = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, isFocused: true } })
+  expect((await focused.find({ type: 'Text', text: /Two/ }))?.text).toBe('2. Two')
+  await focused.unmount()
+})
+
+test('terminal: the search and add fields work side by side', async ($, on) => {
+  const files = new Map([[PATH, '- [ ] Alpha\n- [ ] Beta\n']])
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.input({ key: 'todo-search-0', text: 'alp', kind: 'change' })
+  expect(await ui.find({ type: 'Text', text: /Beta/ })).toBeFalsy()
+  await ui.input({ key: 'todo-add-0', text: 'Alpha two' })
+  expect(files.get(PATH)).toBe('- [ ] Alpha\n- [ ] Beta\n- [ ] Alpha two\n')
+  // It matched the search, so the search stays.
+  expect(await ui.find({ type: 'Text', text: /Beta/ })).toBeFalsy()
+  expect((await ui.find({ type: 'Text', text: /Alpha two/ }))?.text).toBe('3. Alpha two')
+  await ui.unmount()
+})
+
+test('every tag is blue: text, button and border alike', async ($, on) => {
+  const files = new Map([[PATH, '- [ ] Tags #ui #desktop #terminal #tag\n']])
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'desktop', isInteractive: true })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  for (const tag of ['ui', 'desktop', 'terminal', 'tag']) {
+    expect(((await ui.find({ key: `todo-tag-0-${tag}-chip` })) as any)?.props.borderColor).toBe('ide')
+    const texts = (await ui.findAll({ type: 'Text', text: new RegExp(`^#${tag}$`) })) as any[]
+    expect(texts.length).toBe(2) // in the title, and on its button
+    for (const text of texts) expect(text.props.color).toBe('ide')
+  }
+  await ui.unmount()
+})
+
+test('desktop: a group heading longer than a hover scope allows still draws, and clears its own', async ($, on) => {
+  const LONG = 'A group heading that runs long enough to pass sixty four characters'
+  const files = new Map([[PATH, `## ${LONG}\n- [x] done one\n- [ ] open one\n`]])
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /open one/ }))?.text).toBe('2. open one')
+  await ui.press({ key: `todo-clear-group-${LONG}` })
+  await ui.press({ key: 'todo-clear-all' })
+  expect(files.get(PATH)).toBe(`## ${LONG}\n- [ ] open one\n`)
   await ui.unmount()
 })

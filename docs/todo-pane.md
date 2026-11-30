@@ -2,50 +2,75 @@
 
 [← claude-mods](../README.md)
 
-A ToDo checklist for each repo and branch, shown in a pane beside the chat. The list is plain
-markdown kept outside the repo, at `~/Documents/ClaudeToDos/<repo>/<branch>.md` (`/` in a branch
-name becomes `__`; every worktree of a repo shares its folder).
-Outside a git repository the folder names the list instead: `~/Documents/ClaudeToDos/<folder>/todo.md`,
-with no branch and no commit ranges.
+A ToDo checklist for each folder, shown in a pane beside the chat. The list is plain markdown kept
+outside the folder, at `~/ClaudeToDos/<slug>.md`, where the slug is the folder the session
+started in, with each character but a letter or digit turned into `-`, as Claude Code names its
+projects (`/Users/me/WORK/app` → `-Users-me-WORK-app.md`). A `cd` during the session doesn't change
+the list, and neither does switching git branches. Each worktree is its own folder, so it has its
+own list, and a repo's worktree lists sort next to the repo's own.
 
 ```
-- [*] current item (one at a time)  `abc1234..`
+- [*] current item (one at a time)
 - [/] half-done item
-- [ ] to do
-- [x] done item  `abc1234..def5678`
+- [ ] to do #bug
+- [x] done item
 - [-] skipped item (won't do)
 ```
 
 - Order is priority. `## Name` headings group the items under them. Lines indented under an item are its notes.
-- An item's notes show as one line under it, cut to fit. The ▷ after its title shows them all, wrapped to the
-  pane's width (▽ folds them again); in the list and in the NOW card alike. **Expand All** in the pane's header
-  opens every one in the list (**Collapse All** folds them); the NOW card keeps its own.
-- Starting an item records HEAD; finishing it records the commit range it covers.
+- `#tag` anywhere in an item's title or notes tags it (`#123` and text in backticks don't). Tags stay in the
+  text as written, in blue, and show again as buttons on a line under the title: outlined in blue in the
+  desktop app, blue `#tag` in the terminal. In the pane, blue means a tag.
+- An item's notes show as one line under it, cut to fit, with ▷ at its start: pressing it shows them all,
+  wrapped to the pane's width (▽ folds them again); in the list and in the NOW card alike. **Expand All** opens every one in
+  the list (**Collapse All** folds them); the NOW card keeps its own.
+- **Search** at the top matches titles and notes (tags included), in any case. Pressing a tag filters the list
+  by it; more tags narrow it further. The filter row under the search shows the active tags; tap one to remove
+  it. Groups with nothing to show say "No match here". Item numbers stay the file's, so `/todo done 7` means the
+  same item filtered or not. Sorting is off while searching or filtering. The NOW card always shows.
 - Click an item's box to tick it done (or back to to do). `/todo skip <n>` (or ⏭ Skip on hover in the
   desktop app) marks an item won't do: it shows ⏭️ crossed out and leaves the progress count. In the desktop app, hover a row for
-  ▶ Start to make it current; the NOW card at the top shows its number and has ✓ Done. The pane follows edits made
-  anywhere and follows branch switches.
-- **Sort** in the pane's header turns on sort mode: ▲ ▼ move a task one place, and at a group's
-  edge into the next group (empty ones too). **Done** turns it off.
+  ▶ Start to make it current; the NOW card at the top shows its number and has ✓ Mark Done.
+- **Sort** turns on sort mode: ▲ ▼ move a task one place, and at a group's edge into the next group (empty ones
+  too). **Done** turns it off.
 - **Hide Done** hides done and skipped items (**Show Done** brings them back). **Clear Done…** asks
   before it removes them: **All**, or **Keep Last 5**. In the desktop app a group's heading has its own
   Clear Done on hover.
-- Claude is told where the list is, reads it when asked about progress and edits it when asked.
-
-- The pane has a field to add an item (start it with `#group` to pick a group) and a progress bar.
+- The list is watched from the session's start, so an edit made anywhere (Claude, your editor, another
+  session) shows at once, with no refresh button. The pane also looks again at the end of each turn and when it
+  takes the keyboard.
+- Claude is told where the list is, reads it when asked about progress, edits it when asked, and keeps it
+  current while it works on items from it.
+- The pane has a field to add an item (start it with `@group` to pick a group) and a progress bar.
 - In the Claude desktop app, minimize the pane to a widget: it shows the current item, the next one
   and the progress at a glance.
 
-Commands: `/todo` (open the pane), `/todo add [#group] <text>` (`add!` for the top; the last group
-by default), `/todo group <name>`, `/todo start|half|done|skip|reset <n>`, `/todo mv <n> <to>|#group`,
-`/todo edit <n> <text>`, `/todo rm <n>`, `/todo clear [#group] [keep <n>]` (remove done and skipped
+The pane keeps to its own file, for the tasks at hand. To work on tasks kept elsewhere (a `TODO.md` in the repo,
+a note in your notes app), ask Claude to copy them into this list.
+
+## Settings
+
+**Lists folder** (`listsFolder`, in the config menu): where each folder's list is kept, `~/ClaudeToDos`
+by default. Avoid `~/Documents`, `~/Desktop` and `~/Downloads`: macOS keeps Claude's file tools out of
+them, so Claude couldn't edit the list there. Changing it doesn't move lists already kept.
+
+## From 0.7
+
+0.7 kept one list per repo and branch, at `~/Documents/ClaudeToDos/<repo>/<branch>.md`. While a folder has no
+list of its own, the pane offers its repo's old lists (for a worktree, the repo it belongs to); pressing one
+moves it here. Commit ranges such as `` `abc1234..def5678` `` are no longer added; ones already written stay as
+plain text.
+
+Commands: `/todo` (open the pane), `/todo add [@group] <text>` (`add!` for the top; the last group
+by default), `/todo group <name>`, `/todo start|half|done|skip|reset <n>`, `/todo mv <n> <to>|@group`,
+`/todo edit <n> <text>`, `/todo rm <n>`, `/todo clear [@group] [keep <n>]` (remove done and skipped
 items), `/todo open`, `/todo path`, `/todo help`.
 
 ## Privacy
 
 - It runs on your machine, inside Claude Code, and sends nothing anywhere.
-- It reads and writes only its lists under `~/Documents/ClaudeToDos/`, and runs `git` in
-  the session's folder to find the repo and branch.
+- It reads and writes only its lists in the lists folder, which it makes if it isn't there, and reads 0.7's
+  old lists to offer moving them.
 
 ## Install
 

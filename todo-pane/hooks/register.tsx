@@ -3,27 +3,28 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { ClearScope, TodoItem, TodoState, TodoView } from '../types'
 
-// A per-repo, per-branch ToDo list kept as markdown outside the repo:
-// ~/Documents/ClaudeToDos/<repo>/<branch, "/" as "__">.md
-// Outside a git repository the folder names it instead, with no branch and no commits:
-// ~/Documents/ClaudeToDos/<folder>/todo.md
+// A ToDo list per folder, kept as markdown outside it:
+// <listsFolder>/<the session's start folder, each character but a letter or digit as "-">.md
+// The listsFolder setting is ~/ClaudeToDos by default. The pane shows that one file only.
 //
 //   - [ ] to do         - [*] current (one at a time)
 //   - [/] half-done     - [x] done
 //   - [-] skipped (won't do)
 //
-// Order is priority. `## Name` headings group the items under them. A trailing
-// `abc1234..` (started) or `abc1234..def5678` (done) names the commits an item
-// covers. Lines indented under an item are its notes. The engine watches the list's
-// folder and the worktree's HEAD, so edits from anywhere and branch switches show up
-// with no polling. A press on a box ticks it; Start (on hover) makes an item current.
+// Order is priority. `## Name` headings group the items under them, and `#tag` in an item's
+// text tags it. Lines indented under an item are its notes. The engine watches the list and its
+// folder from the session's start, so an edit from anywhere shows at once, with no button to
+// press; the end of each turn and the pane taking the keyboard look again too. A press on a box
+// ticks it; Start (on hover) makes an item current.
 
 const PANE = 'todo'
 const TITLE = 'ToDo'
-const FOLDER = 'Documents/ClaudeToDos'
+const DEFAULT_FOLDER = '~/ClaudeToDos'
+/** Where 0.7 kept lists, one folder per repo, one file per branch. */
+const OLD_FOLDER = 'Documents/ClaudeToDos'
 
 const view = atom({ plugin: 'todo-pane', key: 'view' } as const, { groups: [], items: [] } as TodoView, {
-  shape: 'view-2',
+  shape: 'view-3',
 })
 /** While on, each row shows ▲ ▼ in place of its other controls. */
 const isSorting = atom({ plugin: 'todo-pane', key: 'isSorting' } as const, false)
@@ -33,12 +34,30 @@ const hideDone = atom({ plugin: 'todo-pane', key: 'hideDone' } as const, false)
 const clearing = atom({ plugin: 'todo-pane', key: 'clearing' } as const, null as ClearScope | null)
 /** Descriptions shown whole, wrapped, by `noteKey`, the NOW card's apart from the list's. The file doesn't change. */
 const expanded = atom({ plugin: 'todo-pane', key: 'expanded' } as const, [] as string[])
+/** The search field's text. */
+const search = atom({ plugin: 'todo-pane', key: 'search' } as const, '')
+/** The tags the list is filtered by, lower case; an item shows when it has all of them. */
+const filter = atom({ plugin: 'todo-pane', key: 'filter' } as const, [] as string[])
 /** How many done items "Keep Last" keeps. */
 const KEEP = 5
+/**
+ * How far a desktop button is pulled left, in cells, to undo the inset the desktop gives its
+ * label, so a glyph lines up with the text above it. team-pane does the same.
+ */
+const DESKTOP_BUTTON_INSET = -0.5
 
 const ITEM = /^- \[([ xX*/-])\] ?(.*)$/
 const GROUP = /^##\s+(.*?)\s*$/
-const COMMITS = /\s+`([0-9a-f]{7,40}\.\.(?:[0-9a-f]{7,40})?|[0-9a-f]{7,40})`$/
+/** A tag: `#` and a letter, after a space or at the start; `#123` (an issue) is not one. */
+const TAG = /(^|\s)#([A-Za-z][\w-]*)/g
+/** Code spans: a `#` inside one is not a tag. */
+const CODE = /`[^`]*`/g
+/**
+ * Every tag is blue, and in this pane blue means a tag: nothing else is drawn in it. A theme key,
+ * so it reads on light and dark.
+ */
+const TAG_COLOR = 'ide'
+
 /** A 6px bar as wide as its slot: a grey track that reads on light and dark, the done part green. */
 function progressSvg(fraction: number): string {
   const fill = Math.round(Math.min(1, Math.max(0, fraction)) * 400)
@@ -54,11 +73,8 @@ const GLYPH: Record<TodoState, string> = { ' ': '⬜', '*': '▶️', '/': '⏸�
 /** Done or skipped: nothing left to do. Hide and Clear treat both alike. */
 const isClosed = (state: TodoState) => state === 'x' || state === '-'
 
-/**
- * `branch` is undefined and `head` empty outside a git repository. `headFile` is the
- * worktree's own `HEAD`, which a branch switch rewrites.
- */
-type Place = { path: string; repo: string; branch?: string; top: string; head: string; headFile?: string }
+/** `folder` is the session's start folder. */
+type Place = { path: string; folder: string }
 /**
  * `groups` in file order; each item names its own (undefined: above the first heading).
  * `intros` keeps lines between a heading and its first item.
@@ -76,7 +92,7 @@ function parse(text: string): Doc {
   const items: TodoItem[] = []
   let group: string | undefined
   let started = false
-  for (const line of text.replace(/\n+$/, '').split('\n')) {
+  for (const line of text.replace(/\s+$/, '').split(/\r?\n/)) {
     const heading = GROUP.exec(line)
     if (heading) {
       group = heading[1]
@@ -89,14 +105,7 @@ function parse(text: string): Doc {
     if (found) {
       started = true
       const state = (found[1] === 'X' ? 'x' : found[1]) as TodoState
-      const commits = COMMITS.exec(found[2])
-      items.push({
-        state,
-        text: commits ? found[2].slice(0, commits.index) : found[2],
-        commits: commits?.[1],
-        notes: [],
-        group,
-      })
+      items.push({ state, text: found[2], notes: [], group })
     } else if (items.length > 0 && items[items.length - 1].group === group) {
       items[items.length - 1].notes.push(line)
     } else if (started && group !== undefined) {
@@ -126,7 +135,7 @@ function sortByGroup(doc: Doc) {
     .map(([item]) => item)
 }
 
-/** The group a `#word` names: the first whose name starts with it, else contains it. */
+/** The group an `@word` names: the first whose name starts with it, else contains it. */
 function findGroup(doc: Doc, word: string): string | undefined {
   const w = word.toLowerCase()
   return doc.groups.find(g => g.toLowerCase().startsWith(w)) ?? doc.groups.find(g => g.toLowerCase().includes(w))
@@ -137,7 +146,7 @@ function format(doc: Doc): string {
   while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop()
   if (lines.length > 0) lines.push('')
   const write = (item: TodoItem) => {
-    lines.push(`- [${item.state}] ${item.text}${item.commits ? ` \`${item.commits}\`` : ''}`)
+    lines.push(`- [${item.state}] ${item.text}`)
     lines.push(...item.notes)
   }
   doc.items.filter(item => item.group === undefined).forEach(write)
@@ -153,12 +162,54 @@ function format(doc: Doc): string {
 
 function header(place: Place): string[] {
   return [
-    `# ToDo · ${place.repo}${place.branch ? ` @ ${place.branch}` : ''}`,
+    `# ToDo · ${baseName(place.folder)}`,
     '',
-    `${place.branch ? 'Worktree' : 'Folder'}: ${place.top}`,
+    `Folder: ${place.folder}`,
     'States: `[ ]` to do · `[*]` current · `[/]` half-done · `[x]` done · `[-]` skipped. Order is priority.',
-    'A trailing `abc1234..def5678` names the commits an item covers. `## Name` headings group items.',
+    '`## Name` headings group items; `#tag` in an item tags it.',
   ]
+}
+
+// -----------------------------------------------------------------------------
+// Tags and search
+// -----------------------------------------------------------------------------
+
+/** The tags in a piece of text, lower case, each once, in order. */
+function tagsIn(text: string): string[] {
+  const found: string[] = []
+  for (const match of text.replace(CODE, ' ').matchAll(TAG)) {
+    const tag = match[2].toLowerCase()
+    if (!found.includes(tag)) found.push(tag)
+  }
+  return found
+}
+
+/** An item's tags, from its title and its notes. */
+const tagsOf = (item: TodoItem) => tagsIn([item.text, ...item.notes].join('\n'))
+
+/** Text in pieces: plain runs, and the tags in it, to colour them. */
+function splitTags(text: string): { text: string; tag?: string }[] {
+  const code = [...text.matchAll(CODE)].map(m => [m.index!, m.index! + m[0].length] as const)
+  const inCode = (at: number) => code.some(([from, to]) => at >= from && at < to)
+  const pieces: { text: string; tag?: string }[] = []
+  let at = 0
+  for (const match of text.matchAll(TAG)) {
+    const start = match.index! + match[1].length
+    if (inCode(start)) continue
+    if (start > at) pieces.push({ text: text.slice(at, start) })
+    pieces.push({ text: `#${match[2]}`, tag: match[2].toLowerCase() })
+    at = start + match[2].length + 1
+  }
+  if (at < text.length) pieces.push({ text: text.slice(at) })
+  return pieces
+}
+
+/** Whether an item shows under the search text and the tag filter. */
+function matches(item: TodoItem, query: string, tags: readonly string[]): boolean {
+  const q = query.trim().toLowerCase()
+  if (q && ![item.text, ...item.notes].join('\n').toLowerCase().includes(q)) return false
+  const own = tagsOf(item)
+  return tags.every(tag => own.includes(tag))
 }
 
 // -----------------------------------------------------------------------------
@@ -166,41 +217,49 @@ function header(place: Place): string[] {
 // -----------------------------------------------------------------------------
 
 let home: string | undefined
+let start: string | undefined
+/** The listsFolder setting, `~` expanded once `home` is known. */
+let listsFolder = DEFAULT_FOLDER
 
-async function locate($: EngineInterface): Promise<Place | undefined> {
-  if (!home) {
-    const ran = await $.process.run(['printenv', 'HOME'])
-    home = ran.stdout.trim()
+const baseName = (path: string) => path.replace(/\/+$/, '').split('/').pop() || path
+/** As Claude Code names a folder's projects: each character but a letter or digit as `-`. */
+const slug = (path: string) => path.replace(/\/+$/, '').replace(/[^A-Za-z0-9]/g, '-')
+const expand = (path: string) => (path === '~' || path.startsWith('~/') ? `${home}${path.slice(1)}` : path)
+
+/** Home, and the folder the session started in, which a later `cd` doesn't change. */
+async function startFolder($: EngineInterface): Promise<string> {
+  if (!home) home = (await $.process.run(['printenv', 'HOME'])).stdout.trim()
+  if (!start) {
+    const env = await $.process.hookEnv().catch(() => ({}) as Record<string, string>)
+    start = (env.CLAUDE_PROJECT_DIR || (await $.session.cwd())).replace(/\/+$/, '') || '/'
   }
-  const cwd = await $.session.cwd()
-  const ran = await $.process.run(
-    ['git', 'rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel', '--abbrev-ref', 'HEAD', '--absolute-git-dir'],
-    { cwd },
-  )
-  if (ran.exitCode !== 0) {
-    // No git: the folder alone names the list.
-    const top = cwd.replace(/\/+$/, '')
-    const repo = top.split('/').pop() || 'root'
-    return { path: `${home}/${FOLDER}/${repo}/todo.md`, repo, top, head: '' }
-  }
-  const [common, top, abbrev, gitDir] = ran.stdout.trim().split('\n')
-  const headRan = await $.process.run(['git', 'rev-parse', '--short', 'HEAD'], { cwd })
-  const head = headRan.exitCode === 0 ? headRan.stdout.trim() : ''
-  // The main repository's folder names the repo, so every worktree shares it.
-  const parts = common.replace(/\/\.git\/?$/, '').split('/')
-  const repo = parts[parts.length - 1] || 'repo'
-  const branch = abbrev === 'HEAD' ? 'detached' : abbrev
-  const path = `${home}/${FOLDER}/${repo}/${branch.replaceAll('/', '__')}.md`
-  return { path, repo, branch, top, head, headFile: gitDir ? `${gitDir}/HEAD` : undefined }
+  return start
+}
+
+/** The lists folder, `~` expanded. */
+const listsDir = () => expand(listsFolder).replace(/\/+$/, '')
+
+async function locate($: EngineInterface): Promise<Place> {
+  const folder = await startFolder($)
+  return { path: `${listsDir()}/${slug(folder)}.md`, folder }
+}
+
+/** Makes the lists folder, so it can be watched before the first list is written. */
+async function makeListsDir($: EngineInterface): Promise<void> {
+  await startFolder($)
+  await $.process.run(['mkdir', '-p', listsDir()])
 }
 
 /**
- * What the engine watches for this session: the list's folder (an edit, or a new branch's
- * list), the list itself, and the worktree's HEAD (a branch switch).
+ * 0.7's lists for this folder: `<repo>/<branch>.md` under ~/Documents/ClaudeToDos, the repo
+ * being the folder's name, or for a worktree in `<repo>/.claude/worktrees/<name>` the repo's.
  */
-function watchPaths(place: Place): string[] {
-  const folder = place.path.slice(0, place.path.lastIndexOf('/'))
-  return [folder, place.path, ...(place.headFile ? [place.headFile] : [])]
+async function oldLists($: EngineInterface, folder: string): Promise<string[]> {
+  const worktree = /\/([^/]+)\/\.claude\/worktrees\/[^/]+$/.exec(folder)
+  const dir = `${home}/${OLD_FOLDER}/${worktree ? worktree[1] : baseName(folder)}`
+  if (!(await $.fs.exists(dir))) return []
+  const entries = await $.fs.list(dir)
+  return entries.filter(entry => entry.kind === 'file' && entry.name.endsWith('.md')).map(entry => `${dir}/${entry.name}`).sort()
 }
 
 // -----------------------------------------------------------------------------
@@ -209,54 +268,58 @@ function watchPaths(place: Place): string[] {
 
 /** Bumped after each add from the pane's field, so it is drawn empty again. */
 let added = 0
+/** Bumped when ✕ clears the search field, so it is drawn empty again. */
+let searchCleared = 0
 
 let lastPath = ''
 let lastMtime = -1
+/** Whether the pane had the keyboard when last drawn. */
+let wasFocused = false
 
-async function refresh($: EngineInterface, force = false): Promise<Place | undefined> {
+/** Reads the list when its file changed, or always with `force`. */
+async function refresh($: EngineInterface, force = false): Promise<void> {
   try {
     const place = await locate($)
-    if (!place) {
-      await update($, view, () => ({ groups: [], items: [], error: 'No folder to keep a list for.' }))
-      return undefined
-    }
     const exists = await $.fs.exists(place.path)
     const mtime = exists ? (await $.fs.stat(place.path)).mtimeMs : 0
     // A /clear starts the session's state over while the file stays as it was, so an
     // unchanged file still reloads when the view no longer shows it.
     const isShown = (await read($, view)).path === place.path
-    if (!force && isShown && place.path === lastPath && mtime === lastMtime) return place
-    lastPath = place.path
-    lastMtime = mtime
+    if (!force && isShown && place.path === lastPath && mtime === lastMtime) return
     const doc = exists ? parse(await $.fs.read(place.path)) : undefined
+    const old = !exists ? await oldLists($, place.folder) : []
     await update($, view, () => ({
       path: place.path,
-      repo: place.repo,
-      branch: place.branch,
+      folder: baseName(place.folder),
       groups: doc?.groups ?? [],
       items: doc?.items ?? [],
+      oldLists: old.length > 0 ? old : undefined,
     }))
-    return place
+    // Only once it is shown: a failed read is tried again next time.
+    lastPath = place.path
+    lastMtime = mtime
   } catch (error) {
     await update($, view, old => ({ ...old, error: String(error) }))
-    return undefined
   }
 }
 
 /** Reads the file as it is now, changes it, writes it back and redraws. */
-async function change($: EngineInterface, edit: (doc: Doc, place: Place) => string | void): Promise<string> {
-  const place = await locate($)
-  if (!place) return 'No folder to keep a list for.'
-  const exists = await $.fs.exists(place.path)
-  const doc: Doc = exists
-    ? parse(await $.fs.read(place.path))
-    : { preamble: header(place), groups: [], intros: {}, items: [] }
-  const problem = edit(doc, place)
-  if (problem) return problem
-  sortByGroup(doc)
-  await $.fs.write(place.path, format(doc))
-  await refresh($, true)
-  return ''
+async function change($: EngineInterface, edit: (doc: Doc) => string | void): Promise<string> {
+  try {
+    const place = await locate($)
+    const exists = await $.fs.exists(place.path)
+    const doc: Doc = exists
+      ? parse(await $.fs.read(place.path))
+      : { preamble: header(place), groups: [], intros: {}, items: [] }
+    const problem = edit(doc)
+    if (problem) return problem
+    sortByGroup(doc)
+    await $.fs.write(place.path, format(doc))
+    await refresh($, true)
+    return ''
+  } catch (error) {
+    return `Couldn’t change the list: ${error}`
+  }
 }
 
 /**
@@ -281,16 +344,9 @@ function moveBy(doc: Doc, i: number, by: -1 | 1): boolean {
   return true
 }
 
-function setState(item: TodoItem, state: TodoState, doc: Doc, head: string) {
-  if (state === '*') {
-    for (const other of doc.items) if (other !== item && other.state === '*') other.state = '/'
-    if (!item.commits && head) item.commits = `${head}..`
-  }
-  if (state === 'x' && item.commits?.endsWith('..')) {
-    const start = item.commits.slice(0, -2)
-    item.commits = head && head !== start ? `${start}..${head}` : undefined
-  }
-  if ((state === ' ' || state === '-') && item.commits?.endsWith('..')) item.commits = undefined
+/** One current item at a time: starting one makes the old one half-done. */
+function setState(item: TodoItem, state: TodoState, doc: Doc) {
+  if (state === '*') for (const other of doc.items) if (other !== item && other.state === '*') other.state = '/'
   item.state = state
 }
 
@@ -321,14 +377,14 @@ const TICK: Record<TodoState, TodoState> = { ' ': 'x', '*': 'x', '/': 'x', x: ' 
 
 const USAGE = [
   '/todo                     open the pane',
-  '/todo add [#group] <text> add at the end of a group, the last one by default (add! puts it on top)',
+  '/todo add [@group] <text> add at the end of a group, the last one by default (add! puts it on top)',
   '/todo group <name>        add a group',
   '/todo start <n>           make it current (the current one becomes half-done)',
   '/todo half|done|skip|reset <n>  set its state (skip: won’t do)',
-  '/todo mv <n> <to>|#group  move it to a place (priority) or to the end of a group',
+  '/todo mv <n> <to>|@group  move it to a place (priority) or to the end of a group',
   '/todo edit <n> <text>     rename it',
   '/todo rm <n>              remove it',
-  '/todo clear [#group] [keep <n>]  remove done and skipped items (a group left empty goes too)',
+  '/todo clear [@group] [keep <n>]  remove done and skipped items (a group left empty goes too)',
   '/todo open | path         open the file, or show where it is',
 ].join('\n')
 
@@ -339,6 +395,7 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
     const n = Number(s)
     return Number.isInteger(n) && n >= 1 && n <= doc.items.length ? n - 1 : -1
   }
+  const noGroup = (word: string, doc: Doc) => `No group "${word}". Groups: ${doc.groups.join(', ') || 'none'}.`
   const states: Record<string, TodoState> = { start: '*', half: '/', done: 'x', skip: '-', reset: ' ' }
 
   switch (verb) {
@@ -348,13 +405,13 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
       return 'ToDo pane opened.'
     case 'add':
     case 'add!': {
-      const named = rest[0]?.startsWith('#') ? rest[0].slice(1) : undefined
+      const named = rest[0]?.startsWith('@') ? rest[0].slice(1) : undefined
       const body = named !== undefined ? text.slice(rest[0].length).trim() : text
-      if (!body) return 'Usage: /todo add [#group] <text>'
+      if (!body) return 'Usage: /todo add [@group] <text>'
       let into: string | undefined
       const said = await change($, doc => {
         into = named !== undefined ? findGroup(doc, named) : doc.groups[doc.groups.length - 1]
-        if (named !== undefined && !into) return `No group "${named}". Groups: ${doc.groups.join(', ') || 'none'}.`
+        if (named !== undefined && !into) return noGroup(named, doc)
         const item: TodoItem = { state: ' ', text: body, notes: [], group: into }
         verb === 'add!' ? doc.items.unshift(item) : doc.items.push(item)
       })
@@ -374,26 +431,28 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
     case 'done':
     case 'skip':
     case 'reset': {
-      const said = await change($, (doc, place) => {
+      let title = ''
+      const said = await change($, doc => {
         const i = index(rest[0], doc)
         if (i < 0) return `No item ${rest[0] ?? ''}.`
-        setState(doc.items[i], states[verb], doc, place.head)
+        title = doc.items[i].text
+        setState(doc.items[i], states[verb], doc)
       })
-      return said || `${verb}: ${rest[0]}`
+      return said || `${verb}: ${rest[0]}. ${title}`
     }
     case 'mv': {
       const said = await change($, doc => {
         const from = index(rest[0], doc)
-        if (from < 0) return 'Usage: /todo mv <n> <to>|#group'
-        if (rest[1]?.startsWith('#')) {
+        if (from < 0) return 'Usage: /todo mv <n> <to>|@group'
+        if (rest[1]?.startsWith('@')) {
           const group = findGroup(doc, rest[1].slice(1))
-          if (!group) return `No group "${rest[1].slice(1)}". Groups: ${doc.groups.join(', ') || 'none'}.`
+          if (!group) return noGroup(rest[1].slice(1), doc)
           const [item] = doc.items.splice(from, 1)
           doc.items.push({ ...item, group })
           return
         }
         const to = index(rest[1], doc)
-        if (to < 0) return 'Usage: /todo mv <n> <to>|#group'
+        if (to < 0) return 'Usage: /todo mv <n> <to>|@group'
         const [item] = doc.items.splice(from, 1)
         // It joins the group of the item whose place it takes.
         const target = doc.items[Math.min(to, doc.items.length - 1)]
@@ -411,41 +470,44 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
       return said || `Renamed ${rest[0]}.`
     }
     case 'rm': {
+      let title = ''
       const said = await change($, doc => {
         const i = index(rest[0], doc)
         if (i < 0) return `No item ${rest[0] ?? ''}.`
+        title = doc.items[i].text
         doc.items.splice(i, 1)
       })
-      return said || `Removed ${rest[0]}.`
+      return said || `Removed ${rest[0]}. ${title}`
     }
     case 'clear': {
       let removed = 0
       let scope: string | undefined
       const said = await change($, doc => {
-        const named = rest.find(word => word.startsWith('#'))
+        const named = rest.find(word => word.startsWith('@'))
         if (named) {
           scope = findGroup(doc, named.slice(1))
-          if (!scope) return `No group "${named.slice(1)}". Groups: ${doc.groups.join(', ') || 'none'}.`
+          if (!scope) return noGroup(named.slice(1), doc)
         }
         const at = rest.indexOf('keep')
         const keep = at >= 0 ? Number(rest[at + 1]) : 0
-        if (!Number.isInteger(keep) || keep < 0) return 'Usage: /todo clear [#group] [keep <n>]'
+        if (!Number.isInteger(keep) || keep < 0) return 'Usage: /todo clear [@group] [keep <n>]'
         removed = clearDone(doc, scope, keep)
         if (removed === 0) return `Nothing done to clear${scope ? ` in ${scope}` : ''}.`
       })
       return said || `Cleared ${removed} done${scope ? ` in ${scope}` : ''}.`
     }
     case 'open': {
-      const said = await change($, () => {})
-      if (said) return said
       const place = await locate($)
-      await $.process.run(['open', place!.path])
-      return `Opened ${place!.path}`
+      // Made with its header when missing; an existing file is opened as it is.
+      if (!(await $.fs.exists(place.path))) {
+        const said = await change($, () => {})
+        if (said) return said
+      }
+      await $.process.run(['open', place.path])
+      return `Opened ${place.path}`
     }
-    case 'path': {
-      const place = await locate($)
-      return place ? place.path : 'No folder to keep a list for.'
-    }
+    case 'path':
+      return (await locate($)).path
     default:
       return USAGE
   }
@@ -467,8 +529,9 @@ function allNotes(item: TodoItem): string[] {
 /** Names an item across moves and renumbering: its group and its text. */
 const noteKey = (item: TodoItem, isCard: boolean) => `${isCard ? 'now' : 'list'}\u0000${item.group ?? ''}\u0000${item.text}`
 
+type Row = { item: TodoItem; i: number }
 /** The pane's sections: ungrouped items (if any), then each group, items numbered as in the file. */
-function sections(current: TodoView): { title?: string; rows: { item: TodoItem; i: number }[] }[] {
+function sections(current: TodoView): { title?: string; rows: Row[] }[] {
   const rows = current.items.map((item, i) => ({ item, i }))
   const loose = rows.filter(row => row.item.group === undefined)
   return [
@@ -481,31 +544,28 @@ function sections(current: TodoView): { title?: string; rows: { item: TodoItem; 
 // Hooks
 // -----------------------------------------------------------------------------
 
-export const register: Register = on => {
+export const register: Register = (on, options) => {
+  const configured = typeof options?.listsFolder === 'string' ? options.listsFolder.trim() : ''
+  listsFolder = configured || DEFAULT_FOLDER
+
   on('session.start', async ($, e, next) => {
-    await $.command.register({ name: 'todo', description: 'Your ToDo list for this repo and branch, or this folder (/todo help)' })
+    await $.command.register({ name: 'todo', description: 'Your ToDo list for this folder (/todo help)' })
     await refresh($, true)
     void $.ui.open({ id: PANE, title: TITLE })
     return next(e)
   })
 
-  // The engine watches what the session's start names and raises FileChanged when one
-  // changes: the list is read again then, and only then. Only SessionStart can name them.
+  // The list is one known file, so the engine watches it from the start: the list itself, and
+  // its folder, for a list written after the start. Only SessionStart can name what is watched.
   on('classic.SessionStart', async ($, e, next) => {
     const answered = await next(e)
-    const place = await refresh($, true)
-    if (!place) return answered
-    return { ...answered, watchPaths: [...(answered.watchPaths ?? []), ...watchPaths(place)] }
+    await makeListsDir($)
+    const place = await locate($)
+    return { ...answered, watchPaths: [...(answered.watchPaths ?? []), listsDir(), place.path] }
   })
 
   // A changed file may be another hook's; refresh reads the list again only when its file changed.
   on('classic.FileChanged', async ($, e, next) => {
-    await refresh($)
-    return next(e)
-  })
-
-  // A new folder can mean another repo or branch.
-  on('classic.CwdChanged', async ($, e, next) => {
     await refresh($)
     return next(e)
   })
@@ -533,10 +593,10 @@ export const register: Register = on => {
           id: 'todo-pane:list',
           scope: 'session' as const,
           text: [
-            `The user keeps a ToDo list for this ${current.branch ? 'repo and branch' : 'folder'} at ${current.path} (markdown, shown in a side pane).`,
-            'States: `- [ ]` to do, `- [*]` current (at most one), `- [/]` half-done, `- [x]` done, `- [-]` skipped (won’t do). Order is priority; `## Name` headings group the items under them.',
-            'A trailing `abc1234..` or `abc1234..def5678` names the commits an item covers; lines indented under an item are its notes.',
-            'Read it when the user asks about their tasks or progress. Edit it only when the user asks you to add, change, tick or reorder items; keep the format and everything you do not change as it is.',
+            `The user keeps a ToDo list for this folder at ${current.path} (markdown, shown in a side pane).`,
+            'States: `- [ ]` to do, `- [*]` current (at most one), `- [/]` half-done, `- [x]` done, `- [-]` skipped (won’t do). Order is priority; `## Name` headings group the items under them; `#tag` in an item tags it; lines indented under an item are its notes.',
+            'Read it when the user asks about their tasks or progress. Edit it when the user asks you to add, change, tick or reorder items; keep the format and everything you do not change as it is.',
+            'When you work on items from this list, keep it current as you go: mark the item you start `[*]`, tick it `[x]` when it is done (`[/]` if left half-done), and add short notes for what you found, as each step finishes rather than only at the end.',
           ].join('\n'),
         },
       ],
@@ -544,23 +604,33 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    // Focus is a prop, so taking it redraws: one look at the file then, for an edit made elsewhere.
+    if (e.props.isFocused && !wasFocused) void refresh($)
+    wasFocused = e.props.isFocused === true
     const elements = $.ui.resolve(e)
     const { Box, Text, Button, Input, Progress } = elements
     // The terminal's table lists Svg too, but draws none there.
     const Svg = e.surface !== 'terminal' && 'Svg' in elements ? elements.Svg : undefined
+    const isTerminal = e.surface === 'terminal'
     const current = await read($, view)
     const total = current.items.length
     const done = current.items.filter(item => item.state === 'x').length
+    const closed = current.items.filter(item => isClosed(item.state)).length
     // Skipped items leave the count: progress is done out of what is still meant to be done.
     const counted = total - current.items.filter(item => item.state === '-').length
     const now = current.items.findIndex(item => item.state === '*')
     const set = (i: number, to: (state: TodoState) => TodoState) => async () => {
-      await change($, (doc, place) => {
+      await change($, doc => {
         const item = doc.items[i]
-        if (item) setState(item, to(item.state), doc, place.head)
+        if (item) setState(item, to(item.state), doc)
       })
     }
-    const sorting = (await read($, isSorting)) && total > 1
+    const query = await read($, search)
+    const tags = await read($, filter)
+    const isFiltering = query.trim() !== '' || tags.length > 0
+    const shows = (item: TodoItem) => !isFiltering || matches(item, query, tags)
+    // Moving in a partial view is ambiguous: no sorting while filtered.
+    const sorting = (await read($, isSorting)) && total > 1 && !isFiltering
     const toggleSort = async () => {
       await update($, isSorting, wasSorting => !wasSorting)
       await update($, clearing, () => null)
@@ -583,8 +653,11 @@ export const register: Register = on => {
         if (!moveBy(doc, i, by)) return 'Already at the edge.'
       })
     }
+    const toggleTag = (tag: string) => async () => {
+      await update($, filter, was => (was.includes(tag) ? was.filter(t => t !== tag) : [...was, tag]))
+    }
     // Hover reveals the row's Skip and Start controls where a surface has a pointer.
-    const canHover = e.surface !== 'terminal'
+    const canHover = !isTerminal
     const mark = (state: TodoState) => GLYPH[state]
     const open = new Set(await read($, expanded))
     const isOpen = (item: TodoItem, id: string) => open.has(noteKey(item, id === 'now'))
@@ -600,36 +673,73 @@ export const register: Register = on => {
         isAllOpen ? keys.filter(key => !allKeys.includes(key)) : [...new Set([...keys, ...allKeys])],
       )
     }
-    /** Outlined triangles: light enough at body size, and they sit centred on the line. */
-    const triangle = (isDown: boolean) => (isDown ? '▽' : '▷')
-    /** The toggle after a title: only where there is a description to show or hide. */
-    const notesToggle = (item: TodoItem, id: string) =>
-      firstNote(item) !== undefined && (
-        <Box flexShrink={0}>
-          <Button key={`todo-notes-${id}`} plain dimColor onPress={toggleNotes(item, id)}>
-            {/* A space each side: the gap from the title, and more to press than one glyph. */}
-            <Text>{` ${triangle(isOpen(item, id))} `}</Text>
-          </Button>
+    /** Text with its tags coloured, as written: no background, nothing hidden. */
+    const tagged = (text: string) =>
+      splitTags(text).map(piece => (piece.tag ? <Text color={TAG_COLOR}>{piece.text}</Text> : piece.text))
+    /**
+     * A tag as a button: coloured `#tag` in the terminal. A desktop draws its own native button
+     * and leaves the label uncoloured, so there a thin blue border carries it, with
+     * no padding of its own, as the button pads itself. `single`, not `round`: a desktop draws
+     * `round` with a fixed radius, a capsule at this height.
+     */
+    const tagButton = (tag: string, key: string) => {
+      const button = (
+        <Button key={key} plain onPress={toggleTag(tag)}>
+          <Text size="caption" color={TAG_COLOR}>{`#${tag}`}</Text>
+        </Button>
+      )
+      if (isTerminal) return button
+      return (
+        <Box key={`${key}-chip`} borderStyle="single" borderColor={TAG_COLOR} paddingX={0} paddingY={0} flexShrink={0}>
+          {button}
         </Box>
       )
-    /** One line cut short, or, toggled open, every line wrapped to the pane's width. */
+    }
+    /** The line of tag buttons under a title; none where the item has no tags. */
+    const tagLine = (item: TodoItem, id: string) => {
+      const own = tagsOf(item)
+      if (own.length === 0) return undefined
+      return (
+        <Box flexDirection="row" gap="xs" flexWrap="wrap">
+          {own.map(tag => tagButton(tag, `todo-tag-${id}-${tag}`))}
+        </Box>
+      )
+    }
+    /** Outlined triangles: light enough at body size, and they sit centred on the line. */
+    const triangle = (isDown: boolean) => (isDown ? '▽' : '▷')
+    /**
+     * The description under a title: ▷ and its first line cut short, or, toggled open, ▽ and every
+     * line wrapped to the pane's width. The toggle starts the description's line, not the title's:
+     * a Button can't sit inside a Text, so beside a wrapped title it would leave the last word.
+     * Here it is in one place on every row, next to what it opens.
+     */
     const description = (item: TodoItem, id: string) => {
       const first = firstNote(item)
       if (first === undefined) return undefined
-      if (!isOpen(item, id)) {
-        return (
-          <Text size="caption" dimColor wrap="truncate-end">
-            {first}
-          </Text>
-        )
-      }
+      const isShown = isOpen(item, id)
       return (
-        <Box flexDirection="column">
-          {allNotes(item).map((line, n) => (
-            <Text key={`todo-note-${id}-${n}`} size="caption" dimColor wrap="wrap">
-              {line}
-            </Text>
-          ))}
+        <Box flexDirection="row" alignItems="flex-start">
+          {/* Pulled back on the desktop, so ▷ lines up with the title's number above it. */}
+          <Box flexShrink={0} marginLeft={isTerminal ? 0 : DESKTOP_BUTTON_INSET}>
+            <Button key={`todo-notes-${id}`} plain dimColor onPress={toggleNotes(item, id)}>
+              {/* A space after: the gap from the text. */}
+              <Text size="caption">{`${triangle(isShown)} `}</Text>
+            </Button>
+          </Box>
+          {/* minWidth 0, so a one-line description is cut at the pane's edge, with its ellipsis. */}
+          <Box flexShrink={1} minWidth={0} flexDirection="column">
+            {isShown ? (
+              allNotes(item).map((line, n) => (
+                <Text key={`todo-note-${id}-${n}`} size="caption" dimColor wrap="wrap">
+                  {tagged(line)}
+                </Text>
+              ))
+            ) : (
+              <Text size="caption" dimColor wrap="truncate-end">
+                {tagged(first)}
+              </Text>
+            )}
+          </Box>
         </Box>
       )
     }
@@ -653,7 +763,7 @@ export const register: Register = on => {
     }
     const progress =
       counted > 0 &&
-      (e.surface === 'terminal' ? progressLine() : Svg !== undefined ? (
+      (isTerminal ? progressLine() : Svg !== undefined ? (
         <Box flexDirection="column" gap="xs">
           <Text size="caption" dimColor tabular>{`${done} of ${counted} done`}</Text>
           <Svg source={progressSvg(done / Math.max(1, counted))} alt={`${done} of ${counted} done`} height={6} />
@@ -687,35 +797,35 @@ export const register: Register = on => {
     }
 
     const nowItem = current.items[now]
+    const moveOld = (from: string) => async () => {
+      const place = await locate($)
+      // mv makes no folder: the lists folder may not be there yet.
+      await makeListsDir($)
+      const moved = await $.process.run(['mv', '-n', from, place.path])
+      if (moved.exitCode !== 0) void $.ui.toast(`Couldn’t move it: ${moved.stderr.trim()}`)
+      await refresh($, true)
+    }
     return (
       <Box flexDirection="column" gap="sm">
-        {/* Header: where the list is, and the file. */}
-        {current.repo && (
-          <Box flexDirection="row" justifyContent="space-between" alignItems="flex-start">
-            {/* What the pane is, and where: the engine draws no title while it is the only pane. */}
-            <Box flexShrink={1}>
-              <Text size="heading" weight="semibold" bold>
-                {`TODO: ${current.repo} `}
-                <Text weight="regular" bold={false} dimColor>{`(${current.branch ?? 'no git'})`}</Text>
-              </Text>
-            </Box>
-            {current.path && (
-              <Box flexDirection="row" gap="sm" flexShrink={0}>
-                <Button key="todo-open" plain dimColor onPress={async () => void (await runCommand($, 'open'))}>
-                  ↗ Open File
-                </Button>
-              </Box>
-            )}
+        {/* Header: whose list it is, and the file. */}
+        <Box flexDirection="row" justifyContent="space-between" alignItems="flex-start">
+          {/* What the pane is, and where: the engine draws no title while it is the only pane. */}
+          <Box flexShrink={1}>
+            <Text size="heading" weight="semibold" bold>
+              {current.folder ? `TODO: ${current.folder}` : 'TODO'}
+            </Text>
           </Box>
-        )}
-        {!current.repo && (
-          <Text size="heading" weight="semibold" bold>
-            TODO
-          </Text>
-        )}
+          {current.path && (
+            <Box flexShrink={0}>
+              <Button key="todo-open" plain dimColor onPress={async () => void (await runCommand($, 'open'))}>
+                ↗ Open File
+              </Button>
+            </Box>
+          )}
+        </Box>
         {current.error && <Text color="error">{current.error}</Text>}
 
-        {/* What is being worked on now. */}
+        {/* What is being worked on now; search and filter leave it be. */}
         {nowItem && (
           <Box flexDirection="column" borderStyle="round" borderColor="claude" paddingX={1}>
             <Box flexDirection="row" justifyContent="space-between" alignItems="center">
@@ -734,16 +844,53 @@ export const register: Register = on => {
               <Box flexShrink={1}>
                 <Text weight="semibold">
                   <Text dimColor tabular>{`${now + 1}. `}</Text>
-                  {nowItem.text}
+                  {tagged(nowItem.text)}
                 </Text>
               </Box>
-              {notesToggle(nowItem, 'now')}
             </Box>
             {description(nowItem, 'now')}
-            {nowItem.commits && (
-              <Text size="caption" dimColor mono>
-                {nowItem.commits}
-              </Text>
+            {tagLine(nowItem, 'now')}
+          </Box>
+        )}
+
+        {/* Search and the tag filter: one block. */}
+        {total > 0 && (
+          <Box flexDirection="column" gap="xs">
+            <Box flexDirection="row" alignItems="center" gap="xs">
+              <Box flexGrow={1} flexShrink={1}>
+                <Input
+                  key={`todo-search-${searchCleared}`}
+                  placeholder="Search"
+                  submitLabel="Search"
+                  value={query}
+                  onInput={async (value: string) => void (await update($, search, () => value))}
+                  onSubmit={async (value: string) => void (await update($, search, () => value))}
+                />
+              </Box>
+              {query !== '' && (
+                <Box flexShrink={0}>
+                  <Button
+                    key="todo-search-clear"
+                    plain
+                    dimColor
+                    onPress={async () => {
+                      searchCleared += 1
+                      await update($, search, () => '')
+                    }}
+                  >
+                    ✕
+                  </Button>
+                </Box>
+              )}
+            </Box>
+            {tags.length > 0 && (
+              <Box flexDirection="column" gap="xs">
+                <Box flexDirection="row" gap="xs" flexWrap="wrap" alignItems="center">
+                  <Text size="caption" dimColor>Filter:</Text>
+                  {tags.map(tag => tagButton(tag, `todo-filter-${tag}`))}
+                </Box>
+                <Text size="caption" dimColor>Tap a tag to remove it from the filter</Text>
+              </Box>
             )}
           </Box>
         )}
@@ -758,7 +905,7 @@ export const register: Register = on => {
                   ✓ Done
                 </Button>
               )}
-              {!sorting && total > 1 && (
+              {!sorting && total > 1 && !isFiltering && (
                 <Button key="todo-sort" plain dimColor onPress={toggleSort}>
                   ⇅ Sort
                 </Button>
@@ -768,12 +915,12 @@ export const register: Register = on => {
                   {isAllOpen ? `${triangle(false)} Collapse All` : `${triangle(true)} Expand All`}
                 </Button>
               )}
-              {!sorting && done > 0 && (
+              {!sorting && closed > 0 && (
                 <Button key="todo-hide" plain dimColor onPress={async () => void (await update($, hideDone, was => !was))}>
                   {hiding ? '◉ Show Done' : '◌ Hide Done'}
                 </Button>
               )}
-              {!sorting && done > 0 && (
+              {!sorting && closed > 0 && (
                 <Button key="todo-clear" plain dimColor onPress={ask({})}>
                   ✕ Clear Done…
                 </Button>
@@ -803,133 +950,158 @@ export const register: Register = on => {
           </Box>
         )}
 
-        {current.path && total === 0 && (
-          <Text dimColor>No items yet. Add one below.</Text>
-        )}
-
-        {sections(current).map(section => (
-          <Box key={`todo-group-${section.title ?? ''}`} flexDirection="column" marginTop={1}>
-            {section.title !== undefined && (
-              // A little air under the title where the surface has sub-line spacing.
-              <Box
-                flexDirection="row"
-                justifyContent="space-between"
-                marginBottom={e.surface === 'terminal' ? 0 : 'xs'}
-                hover={canHover ? { scope: `todo-head-${section.title}` } : undefined}
-              >
-                {/* The terminal draws no sizes: the name stands out by colour, the count stays quiet. */}
-                <Text weight="semibold" bold={e.surface === 'terminal'} color={e.surface === 'terminal' ? undefined : 'subtle'}>
-                  {section.title}
-                </Text>
-                <Box flexDirection="row" gap="sm" flexShrink={0}>
-                  {canHover && !sorting && doneIn(section.title) > 0 && (
-                    <Box display="none" hover={{ scope: `todo-head-${section.title}`, display: 'flex' }}>
-                      <Button key={`todo-clear-group-${section.title}`} plain onPress={ask({ group: section.title })}>
-                        <Text size="caption" color="claude">✕ Clear Done</Text>
-                      </Button>
-                    </Box>
-                  )}
-                  <Text size="caption" dimColor tabular>
-                    {`${section.rows.filter(row => row.item.state === 'x').length}/${section.rows.filter(row => row.item.state !== '-').length}`}
-                  </Text>
-                </Box>
+        {current.path && total === 0 && !current.error && (
+          <Box flexDirection="column" gap="xs">
+            <Text dimColor>No items yet. Add one below.</Text>
+            {current.oldLists && (
+              <Box flexDirection="column" gap="xs">
+                <Text size="caption" dimColor>Lists kept per branch before; move one here:</Text>
+                {current.oldLists.slice(0, 5).map(path => (
+                  <Button key={`todo-old-${path}`} plain onPress={moveOld(path)}>
+                    <Text size="caption" color="claude">{`↘ ${baseName(path).replace(/\.md$/, '').replaceAll('__', '/')}`}</Text>
+                  </Button>
+                ))}
               </Box>
             )}
-            {section.rows.length === 0 && (
-              <Text size="caption" dimColor italic>
-                Empty
-              </Text>
-            )}
-            {hiding && !sorting && section.rows.some(row => isClosed(row.item.state)) && (
-              <Text size="caption" dimColor italic>
-                {`${section.rows.filter(row => isClosed(row.item.state)).length} done hidden`}
-              </Text>
-            )}
-            {section.rows.filter(row => !(hiding && !sorting && isClosed(row.item.state))).map(({ item, i }) => {
-              const isDone = isClosed(item.state)
-              const isSkipped = item.state === '-'
-              // The current item is shown in the NOW card; here it only keeps its place.
-              const isNow = item.state === '*'
-              return (
-                // Two columns: the box, then the text, whose wrapped lines stay clear of it.
-                <Box key={`todo-row-${i}`} flexDirection="row" alignItems="flex-start" hover={canHover ? { scope: `todo-row-${i}` } : undefined}>
-                  <Box width={3} flexShrink={0}>
-                    <Button
-                      key={`todo-${i}`}
-                      plain
-                      dimColor={isDone}
-                      onPress={set(i, state => TICK[state])}
-                    >
-                      {GLYPH[item.state]}
-                    </Button>
-                  </Box>
-                  <Box flexGrow={1} flexShrink={1} flexDirection="column">
-                    {/* The current item stays at full strength; only done items fade. */}
-                    <Box flexDirection="row" alignItems="flex-start">
-                      <Box flexShrink={1}>
-                        <Text dimColor={isDone} weight={isNow ? 'semibold' : undefined}>
-                          <Text dimColor tabular>{`${i + 1}. `}</Text>
-                          {isSkipped ? <Text strikethrough>{item.text}</Text> : item.text}
-                        </Text>
+          </Box>
+        )}
+
+        {sections(current).map(section => {
+          // A hover scope is 1 to 64 characters, so it names the group by its place, not its name:
+          // a long heading would otherwise make the desktop refuse the whole pane.
+          const headScope = `todo-head-${section.title === undefined ? 'loose' : current.groups.indexOf(section.title)}`
+          const shown = section.rows.filter(row => shows(row.item))
+          // Above the first heading there is no title to say "No match here" under.
+          if (isFiltering && section.title === undefined && shown.length === 0) return undefined
+          const visible = shown.filter(row => !(hiding && !sorting && isClosed(row.item.state)))
+          const hidden = shown.length - visible.length
+          return (
+            <Box key={`todo-group-${section.title ?? ''}`} flexDirection="column" marginTop={1}>
+              {section.title !== undefined && (
+                // A little air under the title where the surface has sub-line spacing.
+                <Box
+                  flexDirection="row"
+                  justifyContent="space-between"
+                  marginBottom={isTerminal ? 0 : 'xs'}
+                  hover={canHover ? { scope: headScope } : undefined}
+                >
+                  {/* The terminal draws no sizes: the name stands out by colour, the count stays quiet. */}
+                  <Text weight="semibold" bold={isTerminal} color={isTerminal ? undefined : 'subtle'}>
+                    {section.title}
+                  </Text>
+                  <Box flexDirection="row" gap="sm" flexShrink={0}>
+                    {canHover && !sorting && !isFiltering && doneIn(section.title) > 0 && (
+                      <Box display="none" hover={{ scope: headScope, display: 'flex' }}>
+                        <Button key={`todo-clear-group-${section.title}`} plain onPress={ask({ group: section.title })}>
+                          <Text size="caption" color="claude">✕ Clear Done</Text>
+                        </Button>
                       </Box>
-                      {notesToggle(item, String(i))}
-                      {/* After the triangle, so the triangle stays next to the title it opens. */}
-                      {isNow && (
-                        <Box flexShrink={0}>
-                          <Text size="caption" color="claude">{' in progress'}</Text>
-                        </Box>
-                      )}
+                    )}
+                    <Text size="caption" dimColor tabular>
+                      {`${shown.filter(row => row.item.state === 'x').length}/${shown.filter(row => row.item.state !== '-').length}`}
+                    </Text>
+                  </Box>
+                </Box>
+              )}
+              {section.rows.length === 0 && (
+                <Text size="caption" dimColor italic>
+                  {isFiltering ? 'No match here' : 'Empty'}
+                </Text>
+              )}
+              {section.rows.length > 0 && shown.length === 0 && (
+                <Text size="caption" dimColor italic>
+                  No match here
+                </Text>
+              )}
+              {hidden > 0 && (
+                <Text size="caption" dimColor italic>
+                  {`${hidden} done hidden`}
+                </Text>
+              )}
+              {visible.map(({ item, i }) => {
+                const isDone = isClosed(item.state)
+                const isSkipped = item.state === '-'
+                // The current item is shown in the NOW card; here it only keeps its place.
+                const isNow = item.state === '*'
+                return (
+                  // Two columns: the box, then the text, whose wrapped lines stay clear of it.
+                  <Box key={`todo-row-${i}`} flexDirection="row" alignItems="flex-start" hover={canHover ? { scope: `todo-row-${i}` } : undefined}>
+                    <Box width={3} flexShrink={0}>
+                      <Button key={`todo-${i}`} plain dimColor={isDone} onPress={set(i, state => TICK[state])}>
+                        {GLYPH[item.state]}
+                      </Button>
                     </Box>
-                    {description(item, String(i))}
-                    {item.commits && item.state === 'x' && (
-                      <Text size="caption" dimColor mono>
-                        {item.commits}
-                      </Text>
+                    {/* minWidth 0: else a one-line description holds the column at its full length, so the
+                        title can't wrap and both run past the pane's edge. */}
+                    <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="column">
+                      {/* The current item stays at full strength; only done items fade. */}
+                      <Box flexDirection="row" alignItems="flex-start">
+                        <Box flexShrink={1}>
+                          <Text dimColor={isDone} weight={isNow ? 'semibold' : undefined}>
+                            <Text dimColor tabular>{`${i + 1}. `}</Text>
+                            {isSkipped ? <Text strikethrough>{item.text}</Text> : tagged(item.text)}
+                          </Text>
+                        </Box>
+                        {isNow && (
+                          <Box flexShrink={0}>
+                            <Text size="caption" color="claude">{' in progress'}</Text>
+                          </Box>
+                        )}
+                      </Box>
+                      {description(item, String(i))}
+                      {tagLine(item, String(i))}
+                    </Box>
+                    {sorting && (
+                      <Box flexDirection="row" gap="xs" flexShrink={0}>
+                        <Button key={`todo-up-${i}`} plain dimColor={i === 0} onPress={move(i, -1)}>
+                          ▲
+                        </Button>
+                        <Button key={`todo-down-${i}`} plain dimColor={i === total - 1} onPress={move(i, 1)}>
+                          ▼
+                        </Button>
+                      </Box>
+                    )}
+                    {!sorting && canHover && !isDone && !isNow && (
+                      <Box flexShrink={0} flexDirection="row" display="none" hover={{ scope: `todo-row-${i}`, display: 'flex' }}>
+                        <Button key={`todo-skip-${i}`} plain onPress={set(i, () => '-')}>
+                          <Text size="caption" dimColor>
+                            {'⏭ Skip  '}
+                          </Text>
+                        </Button>
+                        <Button key={`todo-start-${i}`} plain onPress={set(i, () => '*')}>
+                          <Text size="caption" color="claude">
+                            ▶ Start
+                          </Text>
+                        </Button>
+                      </Box>
                     )}
                   </Box>
-                  {sorting && (
-                    <Box flexDirection="row" gap="xs" flexShrink={0}>
-                      <Button key={`todo-up-${i}`} plain dimColor={i === 0} onPress={move(i, -1)}>
-                        ▲
-                      </Button>
-                      <Button key={`todo-down-${i}`} plain dimColor={i === total - 1} onPress={move(i, 1)}>
-                        ▼
-                      </Button>
-                    </Box>
-                  )}
-                  {!sorting && canHover && !isDone && !isNow && (
-                    <Box flexShrink={0} flexDirection="row" display="none" hover={{ scope: `todo-row-${i}`, display: 'flex' }}>
-                      <Button key={`todo-skip-${i}`} plain onPress={set(i, () => '-')}>
-                        <Text size="caption" dimColor>
-                          {'⏭ Skip  '}
-                        </Text>
-                      </Button>
-                      <Button key={`todo-start-${i}`} plain onPress={set(i, () => '*')}>
-                        <Text size="caption" color="claude">
-                          ▶ Start
-                        </Text>
-                      </Button>
-                    </Box>
-                  )}
-                </Box>
-              )
-            })}
-          </Box>
-        ))}
+                )
+              })}
+            </Box>
+          )
+        })}
 
         {current.path && !sorting && (
           <Box marginTop={1} flexDirection="column" width="100%">
             {/* A new key after each add empties the field. */}
             <Input
               key={`todo-add-${added}`}
-              placeholder="[#group] New task"
+              placeholder="[@group] New task"
               submitLabel="Add Task"
               onSubmit={async (value: string) => {
                 const text = value.trim()
                 if (!text) return
                 added += 1
                 const said = await runCommand($, `add ${text}`)
-                if (!said.startsWith('Added')) void $.ui.toast(said)
+                if (!said.startsWith('Added')) return void $.ui.toast(said)
+                // The new item shows: a search or filter it wouldn't pass is cleared.
+                const body = text.startsWith('@') ? text.slice(text.split(/\s+/)[0].length).trim() : text
+                if (isFiltering && !matches({ state: ' ', text: body, notes: [] }, query, tags)) {
+                  searchCleared += 1
+                  await update($, search, () => '')
+                  await update($, filter, () => [])
+                }
               }}
             />
           </Box>

@@ -1,7 +1,15 @@
 {
   "name": "todo-pane",
-  "version": "0.7.0",
-  "description": "A ToDo checklist per repo and branch (or per folder without git), kept as markdown in ~/Documents/ClaudeToDos and shown in a side pane",
+  "version": "0.8.0",
+  "description": "A ToDo checklist per folder, kept as markdown in ~/ClaudeToDos, with tags and search, shown in a side pane",
   "types": "./types/index.d.ts",
-  "license": "MIT"
+  "license": "MIT",
+  "userConfig": {
+    "listsFolder": {
+      "type": "string",
+      "title": "Lists folder",
+      "description": "Where each folder’s list is kept (~ for home). Changing it doesn’t move lists already kept.",
+      "default": "~/ClaudeToDos"
+    }
+  }
 }
