@@ -2,7 +2,7 @@
 
 [← claude-mods](../README.md)
 
-A ToDo checklist for each folder, shown in a pane beside the chat. The list is plain markdown kept
+A TODO checklist for each folder, shown in a pane beside the chat. The list is plain markdown kept
 outside the folder, at `~/ClaudeToDos/<slug>.md`, where the slug is the folder the session
 started in, with each character but a letter or digit turned into `-`, as Claude Code names its
 projects (`/Users/me/WORK/app` → `-Users-me-WORK-app.md`). A `cd` during the session doesn't change
@@ -27,16 +27,18 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
 - An item's notes show as one line under it, cut to fit, with ▷ at its start: pressing it shows them all,
   wrapped to the pane's width (▽ folds them again), in the list and in the NOW card alike. **Expand All**
   opens every one in the list (**Collapse All** folds them); the NOW card keeps its own.
-- **Search**, under the NOW card, matches titles and notes (tags included), in any case. Pressing a tag
-  filters the list by it; more tags narrow it further. The filter row under the search shows the active
-  tags; tap one to remove it. Groups with nothing to show say "No match here", and each group's count
+- **⌕ Search**, in the header before ↗ Open File, opens a search field just below the header. It matches titles and notes
+  (tags included), in any case. Pressing a tag filters the list by it, and shows the field with a filter
+  row under it; more tags narrow it further. Tap a tag in the filter row to remove it. ✕ clears the typed
+  text. While the field shows, ⌕ Search stays, selected; pressing it again closes the field and ends the
+  search and the filter with it. Groups with nothing to show say "No match here", and each group's count
   follows what is shown. Item numbers stay the file's, so `/todo done 7` means the same item filtered or
   not. Sorting is off while searching or filtering, and the NOW card always shows. Adding an item the
   search or filter would hide clears them, so the new item shows.
 - Click an item's box to tick it done (or back to to do). `/todo skip <n>` (or ⏭ Skip on hover in the
   desktop app) marks an item won't do: it shows ⏭️ crossed out and leaves the progress count. In the
-  desktop app, hover a row for ▶ Start to make it current; the NOW card at the top shows its number and
-  has ✓ Mark Done. Starting an item makes the one that was current half-done.
+  desktop app, hover a row for ▶ Start to make it current; the NOW card at the top shows its number, its
+  group beside NOW (as `NOW • Release`), and ✓ Mark Done. Starting an item makes the one that was current half-done.
 - **Sort** turns on sort mode: ▲ ▼ move a task one place, and at a group's edge into the next group (empty ones
   too). **Done** turns it off.
 - **Hide Done** hides done and skipped items (**Show Done** brings them back). **Clear Done…** asks

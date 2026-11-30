@@ -1,6 +1,6 @@
 # todo-pane: folder lists, tags and search
 
-Status: built in 0.8.0, 2026-11-30; the unwatched look added in 0.8.1. Replaces the git-keyed lists of 0.7.x. This page records what was
+Status: built in 0.8.0, 2026-11-30; the unwatched look added in 0.8.1; search behind a button and one spelling, TODO, in 0.9.0. Replaces the git-keyed lists of 0.7.x. This page records what was
 decided and what changed on the way; [docs/todo-pane.md](../todo-pane.md) describes how it works.
 
 ## Why
@@ -22,18 +22,21 @@ leaves room for tags and search.
 | Groups | `@group` in add, mv and clear. `#` always means a tag. |
 | Tags | `#tag` in the title or notes, left in the text as written. All tags are one colour, blue (the `ide` theme key), and nothing else in the pane is blue. Also drawn as buttons on a line under the title: a thin blue `single` border on the desktop (which draws its native button label uncoloured), blue `#tag` in the terminal. `#123` and text in backticks are not tags. |
 | Filter | Pressing a tag adds it to the filter; several tags narrow (an item must have all). Pressing a tag in the filter row removes it. |
-| Search | Case-insensitive match on the title and notes (which covers tags). Combined with the filter, both must match. |
+| Search | Case-insensitive match on the title and notes (which covers tags). Combined with the filter, both must match. Behind a ⌕ Search button in the header (0.9.0), so the field takes no room until wanted; a filter shows it too. The button is a toggle, selected while the field shows; closing ends the search and the filter, so nothing filters out of sight. ✕ clears the text. |
 | Descriptions | ▷ / ▽ starts the description line, in one place on every row. A Button can't sit inside a Text, so beside a wrapped title it couldn't follow the last word. On the desktop it is pulled back half a cell (`DESKTOP_BUTTON_INSET`, as in team-pane). |
 | Commit ranges | Dropped. Dates, links and ranges go in an item's notes as plain text. |
 | Old lists | While the folder has no list yet, offer its repo's old `<repo>/<branch>.md` lists; pressing one moves it over. |
 
 ## Pane layout, top to bottom
 
-1. Header: `TODO: <folder name>`, and ↗ Open File.
-2. NOW card (unaffected by search and filter), ▷ on its description line.
-3. Search section: the search field, ✕ beside it while it has text; while a filter is on, `Filter:` with the
-   active tags and the muted line "Tap a tag to remove it from the filter".
-4. Progress section: the bar, then Sort, Expand All, Hide Done, Clear Done.
+1. Header: `TODO: <folder name>`, then ⌕ Search (selected while the field shows) and ↗ Open File.
+2. Search section, while ⌕ Search opened it or a search or filter is on: the search field, ✕ beside it while it has text;
+   while a filter is on, `Filter:` with the active tags and the muted line "Tap a tag to remove it from
+   the filter".
+3. NOW card (unaffected by search and filter): `NOW • <group>` (the group cut before the title is),
+   ✓ Mark Done, the title, ▷ on its description line.
+4. Progress section: the bar, then Sort, Expand All, Hide Done, Clear Done. Expand All leaves the NOW
+   card's description as it is.
 5. Groups. While searching or filtering: rows that don't match are hidden, a group with none shows
    "No match here", the counts follow what is shown, and sort mode is off. Item numbers stay the
    file's, so `/todo done 7` means the same item filtered or not.
@@ -50,6 +53,8 @@ leaves room for tags and search.
 - A group heading's hover scope is named by its place, not its name: a heading over 54 characters made the
   scope pass the engine's 64-character limit, and the desktop refused to draw the pane.
 - Moving an old list makes the lists folder first (`mv` makes none).
+- The look when the pane takes the keyboard runs just after that draw: a draw can't write state, and the
+  write only ever landed after the draw by luck of timing (0.9.0).
 
 ## Later (not in this change)
 

@@ -3,7 +3,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { ClearScope, TodoItem, TodoState, TodoView } from '../types'
 
-// A ToDo list per folder, kept as markdown outside it:
+// A TODO list per folder, kept as markdown outside it:
 // <listsFolder>/<the session's start folder, each character but a letter or digit as "-">.md
 // The listsFolder setting is ~/ClaudeToDos by default. The pane shows that one file only.
 //
@@ -20,7 +20,7 @@ import type { ClearScope, TodoItem, TodoState, TodoView } from '../types'
 // starts with the watch. A press on a box ticks it; Start (on hover) makes an item current.
 
 const PANE = 'todo'
-const TITLE = 'ToDo'
+const TITLE = 'TODO'
 const DEFAULT_FOLDER = '~/ClaudeToDos'
 /** Where 0.7 kept lists, one folder per repo, one file per branch. */
 const OLD_FOLDER = 'Documents/ClaudeToDos'
@@ -38,6 +38,8 @@ const clearing = atom({ plugin: 'todo-pane', key: 'clearing' } as const, null as
 const expanded = atom({ plugin: 'todo-pane', key: 'expanded' } as const, [] as string[])
 /** The search field's text. */
 const search = atom({ plugin: 'todo-pane', key: 'search' } as const, '')
+/** Whether ⌕ Search opened the field. A search or filter in place shows it too. */
+const isSearchOpen = atom({ plugin: 'todo-pane', key: 'isSearchOpen' } as const, false)
 /** The tags the list is filtered by, lower case; an item shows when it has all of them. */
 const filter = atom({ plugin: 'todo-pane', key: 'filter' } as const, [] as string[])
 /** How many done items "Keep Last" keeps. */
@@ -164,7 +166,7 @@ function format(doc: Doc): string {
 
 function header(place: Place): string[] {
   return [
-    `# ToDo · ${baseName(place.folder)}`,
+    `# TODO · ${baseName(place.folder)}`,
     '',
     `Folder: ${place.folder}`,
     'States: `[ ]` to do · `[*]` current · `[/]` half-done · `[x]` done · `[-]` skipped. Order is priority.',
@@ -435,7 +437,7 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
     case '':
       await $.ui.open({ id: PANE, title: TITLE })
       await refresh($, true)
-      return 'ToDo pane opened.'
+      return 'TODO pane opened.'
     case 'add':
     case 'add!': {
       const named = rest[0]?.startsWith('@') ? rest[0].slice(1) : undefined
@@ -582,7 +584,7 @@ export const register: Register = (on, options) => {
   listsFolder = configured || DEFAULT_FOLDER
 
   on('session.start', async ($, e, next) => {
-    await $.command.register({ name: 'todo', description: 'Your ToDo list for this folder (/todo help)' })
+    await $.command.register({ name: 'todo', description: 'Your TODO list for this folder (/todo help)' })
     await refresh($, true)
     void $.ui.open({ id: PANE, title: TITLE })
     // This runs on every load, a mid-session one included; SessionStart, which stops it, doesn't.
@@ -629,7 +631,7 @@ export const register: Register = (on, options) => {
           id: 'todo-pane:list',
           scope: 'session' as const,
           text: [
-            `The user keeps a ToDo list for this folder at ${current.path} (markdown, shown in a side pane).`,
+            `The user keeps a TODO list for this folder at ${current.path} (markdown, shown in a side pane).`,
             'States: `- [ ]` to do, `- [*]` current (at most one), `- [/]` half-done, `- [x]` done, `- [-]` skipped (won’t do). Order is priority; `## Name` headings group the items under them; `#tag` in an item tags it; lines indented under an item are its notes.',
             'Read it when the user asks about their tasks or progress. Edit it when the user asks you to add, change, tick or reorder items; keep the format and everything you do not change as it is.',
             'When you work on items from this list, keep it current as you go: mark the item you start `[*]`, tick it `[x]` when it is done (`[/]` if left half-done), and add short notes for what you found, as each step finishes rather than only at the end.',
@@ -641,7 +643,8 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     // Focus is a prop, so taking it redraws: one look at the file then, for an edit made elsewhere.
-    if (e.props.isFocused && !wasFocused) void refresh($)
+    // After this draw, not during it: a draw may read state but not write it.
+    if (e.props.isFocused && !wasFocused) $.clock.after(0, () => void refresh($))
     wasFocused = e.props.isFocused === true
     const elements = $.ui.resolve(e)
     const { Box, Text, Button, Input, Progress } = elements
@@ -664,6 +667,15 @@ export const register: Register = (on, options) => {
     const query = await read($, search)
     const tags = await read($, filter)
     const isFiltering = query.trim() !== '' || tags.length > 0
+    // The field shows when ⌕ Search opened it, or while a search or filter is on.
+    const showsSearch = (await read($, isSearchOpen)) || query !== '' || tags.length > 0
+    /** Closing the field ends the search and the filter with it: nothing filters out of sight. */
+    const closeSearch = async () => {
+      searchCleared += 1
+      await update($, search, () => '')
+      await update($, filter, () => [])
+      await update($, isSearchOpen, () => false)
+    }
     const shows = (item: TodoItem) => !isFiltering || matches(item, query, tags)
     // Moving in a partial view is ambiguous: no sorting while filtered.
     const sorting = (await read($, isSorting)) && total > 1 && !isFiltering
@@ -727,6 +739,28 @@ export const register: Register = (on, options) => {
       if (isTerminal) return button
       return (
         <Box key={`${key}-chip`} borderStyle="single" borderColor={TAG_COLOR} paddingX={0} paddingY={0} flexShrink={0}>
+          {button}
+        </Box>
+      )
+    }
+    /**
+     * ⌕ Search, a toggle. Selected while the field shows: full strength, not dimmed, and on the desktop
+     * (which draws the label itself, uncoloured) a thin border, as a tag's, in the text colour.
+     */
+    const searchToggle = () => {
+      const button = (
+        <Button
+          key="todo-search-open"
+          plain
+          dimColor={!showsSearch}
+          onPress={showsSearch ? closeSearch : async () => void (await update($, isSearchOpen, () => true))}
+        >
+          <Text bold={isTerminal && showsSearch}>⌕ Search</Text>
+        </Button>
+      )
+      if (isTerminal || !showsSearch) return button
+      return (
+        <Box key="todo-search-open-chip" borderStyle="single" paddingX={0} paddingY={0} flexShrink={0}>
           {button}
         </Box>
       )
@@ -852,7 +886,9 @@ export const register: Register = (on, options) => {
             </Text>
           </Box>
           {current.path && (
-            <Box flexShrink={0}>
+            <Box flexDirection="row" gap="sm" flexShrink={0}>
+              {/* Opens the search field just below, and stays selected while it shows; a press again closes it. */}
+              {total > 0 && searchToggle()}
               <Button key="todo-open" plain dimColor onPress={async () => void (await runCommand($, 'open'))}>
                 ↗ Open File
               </Button>
@@ -860,37 +896,8 @@ export const register: Register = (on, options) => {
           )}
         </Box>
         {current.error && <Text color="error">{current.error}</Text>}
-
-        {/* What is being worked on now; search and filter leave it be. */}
-        {nowItem && (
-          <Box flexDirection="column" borderStyle="round" borderColor="claude" paddingX={1}>
-            <Box flexDirection="row" justifyContent="space-between" alignItems="center">
-              <Text size="caption" color="claude" weight="semibold">
-                NOW
-              </Text>
-              <Button key="todo-now-done" plain onPress={set(now, () => 'x')}>
-                {/* A control, not a status: plain words, the accent colour. */}
-                <Text size="caption" color="claude">
-                  ✓ Mark Done
-                </Text>
-              </Button>
-            </Box>
-            {/* Its number, as the list and the /todo commands give it. */}
-            <Box flexDirection="row" alignItems="flex-start">
-              <Box flexShrink={1}>
-                <Text weight="semibold">
-                  <Text dimColor tabular>{`${now + 1}. `}</Text>
-                  {tagged(nowItem.text)}
-                </Text>
-              </Box>
-            </Box>
-            {description(nowItem, 'now')}
-            {tagLine(nowItem, 'now')}
-          </Box>
-        )}
-
-        {/* Search and the tag filter: one block. */}
-        {total > 0 && (
+        {/* Search and the tag filter: one block, under the header's ⌕ Search. */}
+        {total > 0 && showsSearch && (
           <Box flexDirection="column" gap="xs">
             <Box flexDirection="row" alignItems="center" gap="xs">
               <Box flexGrow={1} flexShrink={1}>
@@ -903,6 +910,7 @@ export const register: Register = (on, options) => {
                   onSubmit={async (value: string) => void (await update($, search, () => value))}
                 />
               </Box>
+              {/* ✕ clears the text; the field stays open. */}
               {query !== '' && (
                 <Box flexShrink={0}>
                   <Button
@@ -928,6 +936,38 @@ export const register: Register = (on, options) => {
                 <Text size="caption" dimColor>Tap a tag to remove it from the filter</Text>
               </Box>
             )}
+          </Box>
+        )}
+
+        {/* What is being worked on now; search and filter leave it be. */}
+        {nowItem && (
+          <Box flexDirection="column" borderStyle="round" borderColor="claude" paddingX={1}>
+            <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap="sm">
+              {/* Its group beside NOW, as strong as NOW, as the card sits apart from the group's heading; a long one is cut, not the title. */}
+              <Box flexShrink={1} minWidth={0}>
+                <Text size="caption" color="claude" weight="semibold" wrap="truncate-end">
+                  NOW
+                  {nowItem.group !== undefined && ` • ${nowItem.group}`}
+                </Text>
+              </Box>
+              <Button key="todo-now-done" plain onPress={set(now, () => 'x')}>
+                {/* A control, not a status: plain words, the accent colour. */}
+                <Text size="caption" color="claude">
+                  ✓ Mark Done
+                </Text>
+              </Button>
+            </Box>
+            {/* Its number, as the list and the /todo commands give it. */}
+            <Box flexDirection="row" alignItems="flex-start">
+              <Box flexShrink={1}>
+                <Text weight="semibold">
+                  <Text dimColor tabular>{`${now + 1}. `}</Text>
+                  {tagged(nowItem.text)}
+                </Text>
+              </Box>
+            </Box>
+            {description(nowItem, 'now')}
+            {tagLine(nowItem, 'now')}
           </Box>
         )}
 
@@ -1133,11 +1173,7 @@ export const register: Register = (on, options) => {
                 if (!said.startsWith('Added')) return void $.ui.toast(said)
                 // The new item shows: a search or filter it wouldn't pass is cleared.
                 const body = text.startsWith('@') ? text.slice(text.split(/\s+/)[0].length).trim() : text
-                if (isFiltering && !matches({ state: ' ', text: body, notes: [] }, query, tags)) {
-                  searchCleared += 1
-                  await update($, search, () => '')
-                  await update($, filter, () => [])
-                }
+                if (isFiltering && !matches({ state: ' ', text: body, notes: [] }, query, tags)) await closeSearch()
               }}
             />
           </Box>
