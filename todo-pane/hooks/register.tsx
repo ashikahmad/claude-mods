@@ -49,6 +49,8 @@ const KEEP = 5
  * label, so a glyph lines up with the text above it. team-pane does the same.
  */
 const DESKTOP_BUTTON_INSET = -0.5
+/** The desktop's gap above an item's tag line, in lines of its code font: a little less than `xs`. */
+const TAG_LINE_GAP = 0.15
 
 const ITEM = /^- \[([ xX*/-])\] ?(.*)$/
 const GROUP = /^##\s+(.*?)\s*$/
@@ -412,6 +414,52 @@ async function changeStates($: EngineInterface, edit: (doc: Doc) => string | voi
 }
 
 /**
+ * As `change`, for an edit made to the file's lines themselves: `edit` gets the parsed list and the
+ * lines (each `\r` kept at its line's end) and changes only the lines it means to; every other byte
+ * stays as written.
+ */
+async function changeLines($: EngineInterface, edit: (doc: Doc, lines: string[]) => string | void): Promise<string> {
+  try {
+    const place = await locate($)
+    const text = (await $.fs.exists(place.path)) ? await $.fs.read(place.path) : ''
+    const doc = parse(text)
+    const lines = text.split('\n')
+    const problem = edit(doc, lines)
+    if (problem) {
+      await refresh($)
+      return problem
+    }
+    await $.fs.write(place.path, lines.join('\n'))
+    await refresh($, true)
+    return ''
+  } catch (error) {
+    return `Couldn’t change the list: ${error}`
+  }
+}
+
+/**
+ * The words of `extra` to add to an item: a `#tag` it has already, in its title or notes, in any
+ * case, is left out, and said so; one given twice is kept once. Returns what is left and what was left out.
+ */
+function newWords(extra: string, item: TodoItem): { kept: string; skipped: string[] } {
+  const had = new Set(tagsOf(item))
+  const given = new Set<string>()
+  const skipped: string[] = []
+  const kept = extra
+    .split(/\s+/)
+    .filter(word => {
+      const tag = /^#([A-Za-z][\w-]*)$/.exec(word)?.[1].toLowerCase()
+      if (tag === undefined) return true
+      if (had.has(tag)) return void skipped.push(word)
+      if (given.has(tag)) return false
+      given.add(tag)
+      return true
+    })
+    .join(' ')
+  return { kept, skipped }
+}
+
+/**
  * Moves item `i` one place up (-1) or down (+1). At the edge of its group it crosses into
  * the neighbouring group (empty ones included), landing at that group's near end.
  */
@@ -472,6 +520,8 @@ const USAGE = [
   '/todo half|done|skip|reset <n>  set its state (skip: won’t do)',
   '/todo mv <n> <to>|@group  move it to a place (priority) or to the end of a group',
   '/todo edit <n> <text>     rename it',
+  '/todo append <n> <text>   add to the end of its title (a #tag it has already is left out)',
+  '/todo note <n> <text>     add a line to its description',
   '/todo rm <n>              remove it',
   '/todo clear [@group] [keep <n>]  remove done and skipped items (a group left empty goes too)',
   '/todo open | path         open the file, or show where it is',
@@ -567,6 +617,42 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
         doc.items[i].text = name
       })
       return said || `Renamed ${rest[0]}.`
+    }
+    case 'append':
+    case 'note': {
+      // Each changes one line, or adds one, and leaves the rest of the file as written.
+      const usage = `Usage: /todo ${verb} <n> <text>`
+      const extra = text.slice((rest[0] ?? '').length).trim()
+      if (!extra || !(Number(rest[0]) >= 1)) return usage
+      let title = ''
+      let at = 0
+      let added = ''
+      let skipped: string[] = []
+      const said = await changeLines($, (doc, lines) => {
+        const i = numbered(rest[0], doc)
+        if (typeof i === 'string') return i
+        const item = doc.items[i]
+        const n = doc.lineOf?.get(item)
+        if (n === undefined || !ITEM.test(lines[n].replace(/\r$/, ''))) throw new Error(`line of “${item.text}” not found`)
+        at = i
+        ;({ kept: added, skipped } = newWords(extra, item))
+        if (!added) return `${i + 1}. ${item.text} has ${skipped.join(' ')} already. Nothing was changed.`
+        const cr = lines[n].endsWith('\r') ? '\r' : ''
+        if (verb === 'append') {
+          const line = lines[n].slice(0, lines[n].length - cr.length).replace(/\s+$/, '')
+          lines[n] = `${line} ${added}${cr}`
+          title = ITEM.exec(line)![2] + ` ${added}`
+          return
+        }
+        // After its last note line, indented as its first one is (two spaces when it has none).
+        title = item.text
+        const first = item.notes.find(note => note.trim() !== '')
+        const indent = first === undefined ? '  ' : /^\s*/.exec(first)![0]
+        lines.splice(n + item.notes.length + 1, 0, `${indent}${added}${cr}`)
+      })
+      if (said) return said
+      const left = skipped.length > 0 ? ` (it had ${skipped.join(' ')} already)` : ''
+      return verb === 'append' ? `Appended to ${at + 1}. ${title}${left}` : `Noted under ${at + 1}. ${title}: ${added}${left}`
     }
     case 'rm': {
       let title = ''
@@ -809,12 +895,13 @@ export const register: Register = (on, options) => {
      * A tag as a button: coloured `#tag` in the terminal. A desktop draws its own native button
      * and leaves the label uncoloured, so there a thin blue border carries it, with
      * no padding of its own, as the button pads itself. `single`, not `round`: a desktop draws
-     * `round` with a fixed radius, a capsule at this height.
+     * `round` with a fixed radius, a capsule at this height. In the filter row it ends in ✕, as
+     * a press there removes it.
      */
-    const tagButton = (tag: string, key: string) => {
+    const tagButton = (tag: string, key: string, isActive = false) => {
       const button = (
         <Button key={key} plain onPress={toggleTag(tag)}>
-          <Text size="caption" color={TAG_COLOR}>{`#${tag}`}</Text>
+          <Text size="caption" color={TAG_COLOR}>{isActive ? `#${tag} ✕` : `#${tag}`}</Text>
         </Button>
       )
       if (isTerminal) return button
@@ -846,12 +933,16 @@ export const register: Register = (on, options) => {
         </Box>
       )
     }
-    /** The line of tag buttons under a title; none where the item has no tags. */
+    /**
+     * The line of tag buttons under a title; none where the item has no tags. On the desktop a small
+     * gap above it keeps the outlined tags off the title, a fraction of a line, less than `xs`; the
+     * terminal's next line is gap enough.
+     */
     const tagLine = (item: TodoItem, id: string) => {
       const own = tagsOf(item)
       if (own.length === 0) return undefined
       return (
-        <Box flexDirection="row" gap="xs" flexWrap="wrap">
+        <Box key={`todo-tags-${id}`} flexDirection="row" gap="xs" flexWrap="wrap" marginTop={isTerminal ? 0 : TAG_LINE_GAP}>
           {own.map(tag => tagButton(tag, `todo-tag-${id}-${tag}`))}
         </Box>
       )
@@ -905,8 +996,9 @@ export const register: Register = (on, options) => {
       return (
         <Box flexDirection="row" justifyContent="space-between">
           <Text>
+            {/* One heavy line, the track as thick as the filled part. */}
             <Text color="success">{'━'.repeat(filled)}</Text>
-            <Text dimColor>{'─'.repeat(width - filled)}</Text>
+            <Text dimColor>{'━'.repeat(width - filled)}</Text>
           </Text>
           <Text dimColor tabular>{label}</Text>
         </Box>
@@ -979,8 +1071,16 @@ export const register: Register = (on, options) => {
         {current.error && <Text color="error">{current.error}</Text>}
         {/* Search and the tag filter: one block, under the header's ⌕ Search. */}
         {total > 0 && showsSearch && (
-          <Box flexDirection="column" gap="xs">
-            <Box flexDirection="row" alignItems="center" gap="xs">
+          // A blank line after it in the terminal sets it apart from the NOW card or the progress bar.
+          <Box key="todo-search-block" flexDirection="column" gap="xs" marginBottom={isTerminal ? 1 : 0}>
+            {/* The terminal draws an empty field as dim text alone; a border shows it is one, ✕ inside it. */}
+            <Box
+              key="todo-search-row"
+              flexDirection="row"
+              alignItems="center"
+              gap="xs"
+              {...(isTerminal ? { borderStyle: 'round', borderDimColor: true, paddingX: 1 } : {})}
+            >
               <Box flexGrow={1} flexShrink={1}>
                 <Input
                   key={`todo-search-${searchCleared}`}
@@ -1009,12 +1109,10 @@ export const register: Register = (on, options) => {
               )}
             </Box>
             {tags.length > 0 && (
-              <Box flexDirection="column" gap="xs">
-                <Box flexDirection="row" gap="xs" flexWrap="wrap" alignItems="center">
-                  <Text size="caption" dimColor>Filter:</Text>
-                  {tags.map(tag => tagButton(tag, `todo-filter-${tag}`))}
-                </Box>
-                <Text size="caption" dimColor>Tap a tag to remove it from the filter</Text>
+              // Two cells between tags in the terminal, so each ✕ sits with its own tag.
+              <Box key="todo-filter-row" flexDirection="row" gap={isTerminal ? 'md' : 'xs'} flexWrap="wrap" alignItems="center">
+                <Text size="caption" dimColor>Filter:</Text>
+                {tags.map(tag => tagButton(tag, `todo-filter-${tag}`, true))}
               </Box>
             )}
           </Box>
@@ -1056,7 +1154,8 @@ export const register: Register = (on, options) => {
         {total > 0 && (
           <Box flexDirection="column" gap="xs">
             {progress}
-            <Box flexDirection="row" gap="sm" flexWrap="wrap">
+            {/* Pulled back by the desktop's button inset, so ∇ Expand All lines up with the text above. */}
+            <Box key="todo-actions" flexDirection="row" gap="sm" flexWrap="wrap" marginLeft={isTerminal ? 0 : DESKTOP_BUTTON_INSET}>
               {sorting && (
                 <Button key="todo-sort" variant="primary" onPress={toggleSort}>
                   ✓ Done
@@ -1123,7 +1222,7 @@ export const register: Register = (on, options) => {
           </Box>
         )}
 
-        {sections(current).map(section => {
+        {sections(current).map((section, at) => {
           // A hover scope is 1 to 64 characters, so it names the group by its place, not its name:
           // a long heading would otherwise make the desktop refuse the whole pane.
           const headScope = `todo-head-${section.title === undefined ? 'loose' : current.groups.indexOf(section.title)}`
@@ -1133,7 +1232,9 @@ export const register: Register = (on, options) => {
           const visible = shown.filter(row => !(hiding && !sorting && isClosed(row.item.state)))
           const hidden = shown.length - visible.length
           return (
-            <Box key={`todo-group-${section.title ?? ''}`} flexDirection="column" marginTop={1}>
+            // A line above each group in the terminal. On the desktop the pane's own gap spaces its parts,
+            // so the first group takes nothing more and each later one a step, to part it from the one above.
+            <Box key={`todo-group-${section.title ?? ''}`} flexDirection="column" marginTop={isTerminal ? 1 : at > 0 ? 'sm' : 0}>
               {section.title !== undefined && (
                 // A little air under the title where the surface has sub-line spacing.
                 <Box
@@ -1175,15 +1276,23 @@ export const register: Register = (on, options) => {
                   {`${hidden} done hidden`}
                 </Text>
               )}
-              {visible.map(({ item, i }) => {
+              {visible.map(({ item, i }, n) => {
                 const isDone = isClosed(item.state)
                 const isSkipped = item.state === '-'
                 // The current item is shown in the NOW card; here it only keeps its place.
                 const isNow = item.state === '*'
                 return (
-                  // Two columns: the box, then the text, whose wrapped lines stay clear of it.
-                  <Box key={`todo-row-${i}`} flexDirection="row" alignItems="flex-start" hover={canHover ? { scope: `todo-row-${i}` } : undefined}>
-                    <Box width={3} flexShrink={0}>
+                  // Two columns: the box, then the text, whose wrapped lines stay clear of it. On the desktop a
+                  // small gap above each row but the first keeps one row's tags off the next one's title.
+                  <Box
+                    key={`todo-row-${i}`}
+                    flexDirection="row"
+                    alignItems="flex-start"
+                    marginTop={!isTerminal && n > 0 ? 'xs' : 0}
+                    hover={canHover ? { scope: `todo-row-${i}` } : undefined}
+                  >
+                    {/* The box's button pulled back by the desktop's inset, in line with the text above. */}
+                    <Box width={3} flexShrink={0} marginLeft={isTerminal ? 0 : DESKTOP_BUTTON_INSET}>
                       <Button key={`todo-${i}`} plain dimColor={isDone} onPress={set(i, state => TICK[state])}>
                         {GLYPH[item.state]}
                       </Button>
@@ -1192,7 +1301,8 @@ export const register: Register = (on, options) => {
                         title can't wrap and both run past the pane's edge. */}
                     <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="column">
                       {/* The current item stays at full strength; only done items fade. */}
-                      <Box flexDirection="row" alignItems="flex-start">
+                      {/* On the desktop the smaller "in progress" sits on the title's last line, not its top. */}
+                      <Box key={`todo-title-${i}`} flexDirection="row" alignItems={isTerminal ? 'flex-start' : 'flex-end'}>
                         <Box flexShrink={1}>
                           <Text dimColor={isDone} weight={isNow ? 'semibold' : undefined}>
                             <Text dimColor tabular>{`${i + 1}. `}</Text>
@@ -1240,10 +1350,12 @@ export const register: Register = (on, options) => {
         })}
 
         {current.path && !sorting && (
-          <Box marginTop={1} flexDirection="column" width="100%">
+          <Box key="todo-add-row" marginTop={isTerminal ? 1 : 'xs'} flexDirection="column" width="100%">
             {/* A new key after each add empties the field. */}
             <Input
               key={`todo-add-${added}`}
+              // The terminal draws an empty field as dim text alone, like a note; the label marks it as a field.
+              label={isTerminal ? 'Add' : undefined}
               placeholder="[@group] New task"
               submitLabel="Add Task"
               onSubmit={async (value: string) => {

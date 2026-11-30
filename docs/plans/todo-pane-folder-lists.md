@@ -62,7 +62,8 @@ leaves room for tags and search.
 
 - Adding, moving, removing and clearing re-format the whole file (merge repeated headings, drop blank
   lines between items, read `##` in a top-level code block as a group). Patch only changed lines. State
-  changes already do (0.9.2): they rewrite one character on each changed line.
+  changes already do (0.9.2): they rewrite one character on each changed line; `append` and `note` change
+  or add one line.
 - Two items with the same title in one group open and close their notes together (the key is group and title).
 - The README's screenshots still show 0.7 (branch in the header, commit ranges).
 

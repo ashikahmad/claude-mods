@@ -29,7 +29,7 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
   opens every one in the list (**Collapse All** folds them); the NOW card keeps its own.
 - **⌕ Search**, in the header before ↗ Open File, opens a search field just below the header. It matches titles and notes
   (tags included), in any case. Pressing a tag filters the list by it, and shows the field with a filter
-  row under it; more tags narrow it further. Tap a tag in the filter row to remove it. ✕ clears the typed
+  row under it; more tags narrow it further. Each tag in the filter row ends in ✕: tap it to remove that tag. ✕ beside the field clears the typed
   text. While the field shows, ⌕ Search stays, selected; pressing it again closes the field and ends the
   search and the filter with it. Groups with nothing to show say "No match here", and each group's count
   follows what is shown. Item numbers stay the file's, so `/todo done 7` means the same item filtered or
@@ -51,7 +51,7 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
   seconds while it is open (one check of the file's modified time; it reads the file only when that changed).
 - Ticking, starting, skipping and the `/todo` state commands change only the state between the brackets, on
   that item's line (and the line of an item that was current), so the rest of the file stays as you wrote it.
-  Adding, moving, removing and clearing write the list back in the pane's own format: one blank line before
+  `/todo append` and `/todo note` likewise change or add only their one line. Adding, moving, removing and clearing write the list back in the pane's own format: one blank line before
   each heading, a heading used twice merged into one.
 - The file can change while you look at it (Claude, your editor, another session). A press, or a number in
   `/todo`, means the item the pane showed, wherever that item is in the file now. If it's gone, or now
@@ -59,15 +59,18 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
 - Claude is told where the list is, reads it when asked about progress, edits it when asked, and keeps it
   current while it works on items from it.
 - The pane has a field to add an item (start it with `@group` to pick a group; the last group otherwise)
-  and a progress bar. **↗ Open File** opens the list in the app that opens `.md` files.
+  and a progress bar. In the terminal the field is labelled Add and the search field is framed, as an empty field there
+  is dim text alone. **↗ Open File** opens the list in the app that opens `.md` files.
 - In the Claude desktop app, minimize the pane to a widget: it shows the current item, the next one
   and the progress at a glance.
 
 Commands: `/todo` (open the pane), `/todo add [@group] <text>` (`add!` for the top; the last group
 by default), `/todo group <name>`, `/todo start|half|done|skip|reset <n>`, `/todo mv <n> <to>|@group`,
-`/todo edit <n> <text>`, `/todo rm <n>`, `/todo clear [@group] [keep <n>]` (remove done and skipped
+`/todo edit <n> <text>`, `/todo append <n> <text>` (add to the end of its title), `/todo note <n> <text>` (add a
+line to its description, after its last one), `/todo rm <n>`, `/todo clear [@group] [keep <n>]` (remove done and skipped
 items), `/todo open`, `/todo path`, `/todo help`. `@word` names the first group whose name starts with it,
-else the first that contains it, in any case.
+else the first that contains it, in any case. `append` and `note` leave out a `#tag` the item has already
+(in its title or description, in any case), so `/todo note 3 #ux` tags item 3 without touching its title.
 
 ## Settings
 

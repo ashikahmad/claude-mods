@@ -256,6 +256,10 @@ for (const surface of ['terminal', 'desktop'] as const) {
     if (surface === 'desktop') expect(await ui.find({ type: 'Svg' })).toBeTruthy()
     // The terminal's bar is one line of text, not the surface's taller Progress.
     if (surface === 'terminal') expect(await ui.find({ type: 'Progress' })).toBeFalsy()
+    // The terminal labels the field Add; the desktop draws a field of its own.
+    const field = (await ui.find({ key: 'todo-add-0' })) as any
+    expect(field?.props.label).toBe(surface === 'terminal' ? 'Add' : undefined)
+    expect(field?.props.placeholder).toBe('[@group] New task')
     await ui.input({ key: 'todo-add-0', text: 'A2' })
     expect(files.get(PATH)).toBe('## Alpha\n- [x] A1\n- [ ] A2\n')
     expect(await ui.find({ key: 'todo-add-1' })).toBeTruthy()
@@ -580,6 +584,11 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await ui.find({ key: 'todo-tag-0-123' })).toBeFalsy()
     expect(await ui.find({ key: 'todo-tag-0-notatag' })).toBeFalsy()
     expect(await ui.find({ key: 'todo-tag-1-bug' })).toBeFalsy()
+    // On the desktop a small gap sets the tag line off the title.
+    expect(((await ui.find({ key: 'todo-tags-0' })) as any)?.props.marginTop).toBe(surface === 'desktop' ? 0.15 : 0)
+    // And a small gap above each row but the first.
+    expect(((await ui.find({ key: 'todo-row-0' })) as any)?.props.marginTop).toBe(0)
+    expect(((await ui.find({ key: 'todo-row-1' })) as any)?.props.marginTop).toBe(surface === 'desktop' ? 'xs' : 0)
     // On desktop a thin blue border, no padding of its own; the terminal draws coloured text alone.
     expect((await ui.find({ key: 'todo-tag-0-bug' }))?.text).toBe('#bug')
     const chip = (await ui.find({ key: 'todo-tag-0-bug-chip' })) as any
@@ -613,20 +622,28 @@ for (const surface of ['terminal', 'desktop'] as const) {
     // A tag from a row's tag line filters, and shows the field with the filter line; a description's tag counts too.
     await ui.press({ key: 'todo-tag-0-ios' })
     expect(await ui.find({ key: 'todo-search-0' })).toBeTruthy()
+    // In the terminal the field sits in a dim rounded border; the desktop draws a field of its own.
+    expect(((await ui.find({ key: 'todo-search-row' })) as any)?.props.borderStyle).toBe(surface === 'terminal' ? 'round' : undefined)
     // ⌕ Search stays, selected: not dimmed, and outlined on the desktop.
     expect(((await ui.find({ key: 'todo-search-open' })) as any)?.props.dimColor).toBe(false)
     expect(!!(await ui.find({ key: 'todo-search-open-chip' }))).toBe(surface === 'desktop')
     expect((await ui.find({ type: 'Text', text: /Write docs/ }))?.text).toBe('2. Write docs')
     expect(await ui.find({ type: 'Text', text: /Polish/ })).toBeFalsy()
     expect(await ui.find({ type: 'Text', text: /^Filter:$/ })).toBeTruthy()
-    expect(await ui.find({ type: 'Text', text: /^Tap a tag to remove it from the filter$/ })).toBeTruthy()
+    // Each tag's ✕ says a tap removes it; no hint line beside.
+    expect(await ui.find({ type: 'Text', text: /remove it from the filter/ })).toBeFalsy()
     expect((await ui.findAll({ type: 'Text', text: /^No match here$/ })).length).toBe(2)
     expect(await ui.find({ key: 'todo-sort' })).toBeFalsy()
     // Two tags: an item must have both.
     await ui.press({ key: 'todo-tag-0-bug' })
     expect(await ui.find({ type: 'Text', text: /Write docs/ })).toBeFalsy()
     expect((await ui.find({ type: 'Text', text: /Fix login/ }))?.text).toBe('1. Fix login #bug #ios')
-    // A tap in the filter row removes that tag.
+    // A tag in the filter row ends in ✕, and a tap there removes it; a row's tag has no ✕.
+    expect((await ui.find({ key: 'todo-filter-bug' }))?.text).toBe('#bug ✕')
+    // In the terminal, two cells between tags and a blank line under the block.
+    expect(((await ui.find({ key: 'todo-filter-row' })) as any)?.props.gap).toBe(surface === 'terminal' ? 'md' : 'xs')
+    expect(((await ui.find({ key: 'todo-search-block' })) as any)?.props.marginBottom).toBe(surface === 'terminal' ? 1 : 0)
+    expect((await ui.find({ key: 'todo-tag-0-bug' }))?.text).toBe('#bug')
     await ui.press({ key: 'todo-filter-bug' })
     await ui.press({ key: 'todo-filter-ios' })
     expect(await ui.find({ type: 'Text', text: /^Filter:$/ })).toBeFalsy()
@@ -965,4 +982,66 @@ test('a state change keeps Windows line endings', async ($, on) => {
   await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
   await $.command.run({ command: 'todo', args: 'done 2' })
   expect(files.get(PATH)).toBe('- [ ] One\r\n\r\n- [x] Two\r\n')
+})
+
+// /todo append and /todo note change one line, or add one, and keep the rest as written.
+test('/todo append adds to the end of a title; a tag it has already is left out', async ($, on) => {
+  const files = new Map([[PATH, HAND]])
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  const said = await $.command.run({ command: 'todo', args: 'append 1 due:12/12/26 #ux' })
+  expect(said.text).toBe('Appended to 1. One due:12/12/26 #ux')
+  expect(files.get(PATH)).toBe(HAND.replace('- [ ] One', '- [ ] One due:12/12/26 #ux'))
+  // #UX is there as #ux; #ios is new, and only it is added.
+  const again = await $.command.run({ command: 'todo', args: 'append 1 #UX #ios #ios' })
+  expect(again.text).toBe('Appended to 1. One due:12/12/26 #ux #ios (it had #UX already)')
+  expect(files.get(PATH)).toBe(HAND.replace('- [ ] One', '- [ ] One due:12/12/26 #ux #ios'))
+  // Nothing new: nothing is written.
+  const none = await $.command.run({ command: 'todo', args: 'append 1 #ios' })
+  expect(none.text).toBe('1. One due:12/12/26 #ux #ios has #ios already. Nothing was changed.')
+  expect(files.get(PATH)).toBe(HAND.replace('- [ ] One', '- [ ] One due:12/12/26 #ux #ios'))
+  expect((await $.command.run({ command: 'todo', args: 'append 1' })).text).toBe('Usage: /todo append <n> <text>')
+  expect((await $.command.run({ command: 'todo', args: 'append 9 x' })).text).toBe('No item 9.')
+})
+
+test('/todo note adds a line under an item’s last note, indented as its first; a tag counts across both', async ($, on) => {
+  const files = new Map([[PATH, '## A\n- [ ] One #ui\n    first\n\n    second\n\n- [ ] Two\n## B\n- [ ] Three\n']])
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  const said = await $.command.run({ command: 'todo', args: 'note 1 check hover #ux #UI' })
+  expect(said.text).toBe('Noted under 1. One #ui: check hover #ux (it had #UI already)')
+  expect(files.get(PATH)).toBe('## A\n- [ ] One #ui\n    first\n\n    second\n    check hover #ux\n\n- [ ] Two\n## B\n- [ ] Three\n')
+  // No notes yet: two spaces, right under it; the heading after it stays where it is.
+  await $.command.run({ command: 'todo', args: 'note 2 #ux' })
+  expect(files.get(PATH)).toContain('- [ ] Two\n  #ux\n## B\n')
+})
+
+test('/todo note on the file’s last line, with no newline after it', async ($, on) => {
+  const files = new Map([[PATH, '- [ ] Last']])
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'todo', args: 'note 1 more' })
+  expect(files.get(PATH)).toBe('- [ ] Last\n  more')
+})
+
+test('/todo append and note keep Windows line endings', async ($, on) => {
+  const files = new Map([[PATH, '- [ ] One\r\n- [ ] Two\r\n']])
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'todo', args: 'append 1 #ux' })
+  await $.command.run({ command: 'todo', args: 'note 1 why' })
+  expect(files.get(PATH)).toBe('- [ ] One #ux\r\n  why\r\n- [ ] Two\r\n')
+})
+
+test('/todo append means the item the pane showed, when the file changed since', async ($, on) => {
+  const files = new Map([[PATH, '- [ ] One\n- [ ] Two\n']])
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /^2\. Two$/ })).toBeTruthy()
+  // An item added on top behind the pane's back: 2 still means Two.
+  files.set(PATH, '- [ ] Zero\n- [ ] One\n- [ ] Two\n')
+  await $.command.run({ command: 'todo', args: 'append 2 #ux' })
+  expect(files.get(PATH)).toBe('- [ ] Zero\n- [ ] One\n- [ ] Two #ux\n')
+  await ui.unmount()
 })
