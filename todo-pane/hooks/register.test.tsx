@@ -818,3 +818,97 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await loose.unmount()
   })
 }
+
+// The file can change between a draw and a press (Claude, an editor, another session). An action
+// is for the item that was drawn, wherever that item is now; when it can't be told, nothing changes.
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface}: a press after the file changed acts on the item drawn, found by its text`, async ($, on) => {
+    const files = new Map([[PATH, '- [ ] One\n- [ ] Two\n\n## Later\n- [ ] Three\n']])
+    fakeHost(on, files)
+    const toasts: string[] = []
+    on('ui.toast', (_: any, e: any) => {
+      toasts.push(JSON.stringify(e))
+      return { value: undefined }
+    })
+    await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
+    const ui = await $.ui.mount({ ...PANE, surface })
+
+    // An item lands on top after the draw: the box drawn for "One" still ticks One.
+    files.set(PATH, '- [ ] New\n- [ ] One\n- [ ] Two\n\n## Later\n- [ ] Three\n')
+    await ui.press({ key: 'todo-0' })
+    expect(files.get(PATH)).toBe('- [ ] New\n- [x] One\n- [ ] Two\n\n## Later\n- [ ] Three\n')
+    await ui.unmount()
+
+    // Drawn again, then moved to another group: Start still finds it, by its text alone.
+    const again = await $.ui.mount({ ...PANE, surface })
+    files.set(PATH, '- [ ] New\n- [x] One\n\n## Later\n- [ ] Three\n- [ ] Two\n')
+    await again.press({ key: surface === 'desktop' ? 'todo-start-2' : 'todo-2' })
+    expect(files.get(PATH)).toBe(
+      surface === 'desktop'
+        ? '- [ ] New\n- [x] One\n\n## Later\n- [ ] Three\n- [*] Two\n'
+        : '- [ ] New\n- [x] One\n\n## Later\n- [ ] Three\n- [x] Two\n',
+    )
+    expect(toasts).toEqual([])
+    await again.unmount()
+  })
+
+  test(`${surface}: a press for an item gone, or now there twice, changes nothing and says so`, async ($, on) => {
+    const files = new Map([[PATH, '- [ ] One\n- [ ] Two\n']])
+    fakeHost(on, files)
+    const toasts: string[] = []
+    on('ui.toast', (_: any, e: any) => {
+      toasts.push(JSON.stringify(e))
+      return { value: undefined }
+    })
+    await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
+    const ui = await $.ui.mount({ ...PANE, surface })
+
+    files.set(PATH, '- [ ] Two\n- [ ] Other\n')
+    await ui.press({ key: 'todo-0' })
+    expect(files.get(PATH)).toBe('- [ ] Two\n- [ ] Other\n')
+    expect(toasts.length).toBe(1)
+    expect(toasts[0]).toMatch(/One/)
+    await ui.unmount()
+
+    // The pane read the file again after saying so: "Two" is drawn at 0. Now it is there twice, neither at 0.
+    const twice = await $.ui.mount({ ...PANE, surface })
+    files.set(PATH, '- [ ] Other item\n- [ ] Two\n- [ ] Two\n')
+    await twice.press({ key: 'todo-0' })
+    expect(files.get(PATH)).toBe('- [ ] Other item\n- [ ] Two\n- [ ] Two\n')
+    expect(toasts.length).toBe(2)
+    expect(toasts[1]).toMatch(/Two/)
+    await twice.unmount()
+  })
+
+  test(`${surface}: ▲ after the file changed moves the item drawn`, async ($, on) => {
+    const files = new Map([[PATH, '- [ ] A\n- [ ] B\n- [ ] C\n']])
+    fakeHost(on, files)
+    await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await ui.press({ key: 'todo-sort' })
+    files.set(PATH, '- [ ] Z\n- [ ] A\n- [ ] B\n- [ ] C\n')
+    await ui.press({ key: 'todo-up-2' }) // drawn as C
+    expect(files.get(PATH)).toBe('- [ ] Z\n- [ ] A\n- [ ] C\n- [ ] B\n')
+    await ui.unmount()
+  })
+}
+
+test('/todo <verb> <n> means the item the pane showed as n, when the file changed since', async ($, on) => {
+  const files = new Map([[PATH, '- [ ] One\n- [ ] Two\n']])
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  // Changed after the pane last read it, and not read again before the command.
+  files.set(PATH, '- [ ] New\n- [ ] One\n- [ ] Two\n')
+  const done = await $.command.run({ command: 'todo', args: 'done 2' })
+  expect(files.get(PATH)).toBe('- [ ] New\n- [ ] One\n- [x] Two\n')
+  // The reply gives its number in the file now.
+  expect(done.text).toBe('done: 3. Two')
+  // Shown now as it is: numbers follow the file.
+  await $.command.run({ command: 'todo', args: 'rm 1' })
+  expect(files.get(PATH)).toBe('- [ ] One\n- [x] Two\n')
+  // Gone since it was shown: nothing removed.
+  files.set(PATH, '- [ ] Other\n- [x] Two\n')
+  const gone = await $.command.run({ command: 'todo', args: 'rm 1' })
+  expect(files.get(PATH)).toBe('- [ ] Other\n- [x] Two\n')
+  expect(gone.text).toMatch(/One/)
+})

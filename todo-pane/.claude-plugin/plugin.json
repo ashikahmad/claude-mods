@@ -1,6 +1,6 @@
 {
   "name": "todo-pane",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "A TODO checklist per folder, kept as markdown in ~/ClaudeToDos, with tags and search, shown in a side pane",
   "types": "./types/index.d.ts",
   "license": "MIT",

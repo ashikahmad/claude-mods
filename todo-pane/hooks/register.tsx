@@ -347,7 +347,11 @@ async function change($: EngineInterface, edit: (doc: Doc) => string | void): Pr
       ? parse(await $.fs.read(place.path))
       : { preamble: header(place), groups: [], intros: {}, items: [] }
     const problem = edit(doc)
-    if (problem) return problem
+    if (problem) {
+      // The file may have changed under the view: show it as it is.
+      await refresh($)
+      return problem
+    }
     sortByGroup(doc)
     await $.fs.write(place.path, format(doc))
     await refresh($, true)
@@ -355,6 +359,28 @@ async function change($: EngineInterface, edit: (doc: Doc) => string | void): Pr
   } catch (error) {
     return `Couldn’t change the list: ${error}`
   }
+}
+
+/** An item as the pane last drew it: what an action pressed or a number typed meant. */
+type Seen = { text: string; group?: string }
+
+/**
+ * Where the item drawn at `i` as `seen` is in the file now. The file may have changed since the draw
+ * (Claude, an editor, another session), so a number alone could name another item. Still at `i`,
+ * else the one item with its text in its group, else the one with its text anywhere. A string says
+ * why not: gone, or there more than once. Without `seen`, `i` as it is.
+ */
+function pick(doc: Doc, i: number, seen: Seen | undefined): number | string {
+  if (!seen) return i >= 0 && i < doc.items.length ? i : `No item ${i + 1}.`
+  const isIt = (item: TodoItem | undefined, inGroup: boolean) =>
+    item !== undefined && item.text === seen.text && (!inGroup || item.group === seen.group)
+  if (isIt(doc.items[i], true)) return i
+  for (const inGroup of [true, false]) {
+    const found = doc.items.flatMap((item, n) => (isIt(item, inGroup) ? [n] : []))
+    if (found.length === 1) return found[0]
+    if (found.length > 1) break
+  }
+  return `The list changed: “${seen.text}” is gone or there more than once now. Nothing was changed.`
 }
 
 /**
@@ -430,6 +456,13 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
     const n = Number(s)
     return Number.isInteger(n) && n >= 1 && n <= doc.items.length ? n - 1 : -1
   }
+  // Numbers are read off the pane: item n is the one it showed as n, wherever that is in the file now.
+  const shown = await read($, view)
+  const numbered = (s: string | undefined, doc: Doc): number | string => {
+    const n = Number(s)
+    if (!Number.isInteger(n) || n < 1) return `No item ${s ?? ''}.`
+    return pick(doc, n - 1, shown.path ? shown.items[n - 1] : undefined)
+  }
   const noGroup = (word: string, doc: Doc) => `No group "${word}". Groups: ${doc.groups.join(', ') || 'none'}.`
   const states: Record<string, TodoState> = { start: '*', half: '/', done: 'x', skip: '-', reset: ' ' }
 
@@ -467,18 +500,20 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
     case 'skip':
     case 'reset': {
       let title = ''
+      let at = 0
       const said = await change($, doc => {
-        const i = index(rest[0], doc)
-        if (i < 0) return `No item ${rest[0] ?? ''}.`
+        const i = numbered(rest[0], doc)
+        if (typeof i === 'string') return i
         title = doc.items[i].text
+        at = i
         setState(doc.items[i], states[verb], doc)
       })
-      return said || `${verb}: ${rest[0]}. ${title}`
+      return said || `${verb}: ${at + 1}. ${title}`
     }
     case 'mv': {
       const said = await change($, doc => {
-        const from = index(rest[0], doc)
-        if (from < 0) return 'Usage: /todo mv <n> <to>|@group'
+        const from = numbered(rest[0], doc)
+        if (typeof from === 'string') return rest[0] && Number(rest[0]) >= 1 ? from : 'Usage: /todo mv <n> <to>|@group'
         if (rest[1]?.startsWith('@')) {
           const group = findGroup(doc, rest[1].slice(1))
           if (!group) return noGroup(rest[1].slice(1), doc)
@@ -497,22 +532,25 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
     }
     case 'edit': {
       const said = await change($, doc => {
-        const i = index(rest[0], doc)
+        const i = numbered(rest[0], doc)
         const name = text.slice((rest[0] ?? '').length).trim()
-        if (i < 0 || !name) return 'Usage: /todo edit <n> <text>'
+        if (!name || (typeof i === 'string' && !(Number(rest[0]) >= 1))) return 'Usage: /todo edit <n> <text>'
+        if (typeof i === 'string') return i
         doc.items[i].text = name
       })
       return said || `Renamed ${rest[0]}.`
     }
     case 'rm': {
       let title = ''
+      let at = 0
       const said = await change($, doc => {
-        const i = index(rest[0], doc)
-        if (i < 0) return `No item ${rest[0] ?? ''}.`
+        const i = numbered(rest[0], doc)
+        if (typeof i === 'string') return i
         title = doc.items[i].text
+        at = i
         doc.items.splice(i, 1)
       })
-      return said || `Removed ${rest[0]}. ${title}`
+      return said || `Removed ${at + 1}. ${title}`
     }
     case 'clear': {
       let removed = 0
@@ -658,11 +696,22 @@ export const register: Register = (on, options) => {
     // Skipped items leave the count: progress is done out of what is still meant to be done.
     const counted = total - current.items.filter(item => item.state === '-').length
     const now = current.items.findIndex(item => item.state === '*')
-    const set = (i: number, to: (state: TodoState) => TodoState) => async () => {
-      await change($, doc => {
-        const item = doc.items[i]
-        if (item) setState(item, to(item.state), doc)
-      })
+    // Each press carries the item as drawn, and finds it in the file as it is now.
+    const seenAt = (i: number): Seen | undefined => current.items[i] && { text: current.items[i].text, group: current.items[i].group }
+    const say = async (problem: string) => {
+      if (problem) await $.ui.toast(problem)
+    }
+    const set = (i: number, to: (state: TodoState) => TodoState) => {
+      const seen = seenAt(i)
+      return async () => {
+        await say(
+          await change($, doc => {
+            const at = pick(doc, i, seen)
+            if (typeof at === 'string') return at
+            setState(doc.items[at], to(doc.items[at].state), doc)
+          }),
+        )
+      }
     }
     const query = await read($, search)
     const tags = await read($, filter)
@@ -696,10 +745,17 @@ export const register: Register = (on, options) => {
         clearDone(doc, scope.group, keep)
       })
     }
-    const move = (i: number, by: -1 | 1) => async () => {
-      await change($, doc => {
-        if (!moveBy(doc, i, by)) return 'Already at the edge.'
-      })
+    const move = (i: number, by: -1 | 1) => {
+      const seen = seenAt(i)
+      return async () => {
+        const said = await change($, doc => {
+          const at = pick(doc, i, seen)
+          if (typeof at === 'string') return at
+          if (!moveBy(doc, at, by)) return 'Already at the edge.'
+        })
+        // At the edge, the dimmed arrow says it already.
+        if (said !== 'Already at the edge.') await say(said)
+      }
     }
     const toggleTag = (tag: string) => async () => {
       await update($, filter, was => (was.includes(tag) ? was.filter(t => t !== tag) : [...was, tag]))

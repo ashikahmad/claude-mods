@@ -55,11 +55,11 @@ leaves room for tags and search.
 - Moving an old list makes the lists folder first (`mv` makes none).
 - The look when the pane takes the keyboard runs just after that draw: a draw can't write state, and the
   write only ever landed after the draw by luck of timing (0.9.0).
+- A press or a typed number means the item the pane drew, found in the file as it is now by its text
+  (in its group, then anywhere); gone or there twice, nothing changes and a toast says why (0.9.1).
 
 ## Later (not in this change)
 
-- Actions address items by number from the last render; a concurrent edit can hit the wrong item.
-  Carry the item's text and re-check before writing.
 - Saving re-formats the whole file (merges duplicate headings, drops blank lines between items, reads
   `##` in code blocks as groups). Patch only changed lines.
 - Two items with the same title in one group open and close their notes together (the key is group and title).

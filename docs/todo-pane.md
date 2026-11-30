@@ -49,6 +49,9 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
   each turn and when it takes the keyboard. Where todo-pane was installed, updated or reloaded after the
   session started, nothing is watched yet: until a new session, the pane looks at the file every 2
   seconds while it is open (one check of the file's modified time; it reads the file only when that changed).
+- The file can change while you look at it (Claude, your editor, another session). A press, or a number in
+  `/todo`, means the item the pane showed, wherever that item is in the file now. If it's gone, or now
+  there twice, nothing changes and the pane says why.
 - Claude is told where the list is, reads it when asked about progress, edits it when asked, and keeps it
   current while it works on items from it.
 - The pane has a field to add an item (start it with `@group` to pick a group; the last group otherwise)
