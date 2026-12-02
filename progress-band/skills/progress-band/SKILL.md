@@ -33,6 +33,8 @@ S1 ██████████ 100/100 ✓   S2 █████████�
   "state": "running",
   "finished": false,
   "updatedAt": 1792358077694,
+  "idleBuffer": 600,
+  "pid": 48213,
   "bars": [
     { "label": "S1", "done": 100, "total": 100, "failed": 0, "state": "done" },
     { "label": "S2", "done": 40, "total": 97, "failed": 1, "state": "running" }
@@ -43,16 +45,21 @@ S1 ██████████ 100/100 ✓   S2 █████████�
 - Only `title` is required. With no `bars`, only line 1 shows. The band draws at most 4 bars.
 - `state` sets the summary colour: `running`/`pending` blue, `done` green, `failed` red, `warning` amber.
 - `bars[].state`: `pending` (dim label), `running`, `done` (✓), `failed`. A bar with `failed > 0` shows ✗N and a red segment. `text` replaces the `done/total` count.
-- `updatedAt` is in ms since the epoch, the time of the last real change. Without it, the file's mtime is used. A watcher's parser should set it to its log's mtime, not the current time, or the band never goes idle.
+- `updatedAt` is in ms since the epoch, the time of the last real change. Without it, the file's mtime is used; for a watcher, the time its output last changed. A watcher's parser may set it to its log's mtime, never the current time, or the band never goes idle.
+- `finished: true` (or `state` `done`/`failed`) ends the run: the band shows the result for about 10 s, then hides. Always end a run this way, or delete the file; that is the normal way the band goes away.
+- `pid` is the process doing the work (a test runner, a build script). While it runs, the run stays live however long it is quiet. If it exits without the run ending, the band says **stopped** for 2 min, then hides. Give it whenever one process of its own does the work; leave it out when you write the spec yourself between tool calls.
+- `idleBuffer` is in seconds: your estimate of the longest quiet stretch the work can have between updates, such as one slow test case or a long link step (default 300, held to 10 s – 24 h). Past it, with no `pid`, the run goes **stale**: drawn dimmed with "no update for 12m", and hidden 25 min later. Set it a little above the longest gap you expect; too short and a healthy run looks stale, too long and a dead one looks live.
+- From a script, write the spec to `<name>.json.tmp` and rename it over `<name>.json`. The band then sees each write at once; a file rewritten in place gets no file events until it stops changing, so the band only catches it on a slower check (within about 10 s, then every second). It keeps the last good read if it catches a half-written file.
 - `id` names one run. `/progress hide` hides that run until a file with a different id appears.
 
-**Watcher**: `{"command": ["python3", "/abs/path/parser.py", "/abs/path/log"]}`. The mod runs the command on every tick, and its stdout must be a spec. Use this when a log already holds the progress: nothing has to keep running, and the band stays live after your turn ends. The command gets 10 s per tick and must exit 0.
+**Watcher**: `{"command": ["python3", "/abs/path/parser.py", "/abs/path/log"]}`. The mod runs the command every second while its run is shown (every 5 s while not), and its stdout must be a spec. Use this when a log already holds the progress: nothing has to keep running, and the band stays live after your turn ends. The command gets 10 s per tick and must exit 0.
 
 ## Lifetime
 
-- Asleep, the mod doesn't poll. It looks once at session start, at each prompt, after each tool call, at each turn's end and on `/progress`, so writing the file in a tool call shows the band at once.
-- While a spec's `updatedAt` is under 5 min old, it checks every 1 s and the band stays live after your turn ends.
-- 5 min after the last update, finished or not, the band hides and the mod sleeps again. A later update shows it at the next look.
+- The session's folder and the central folder are watched from session start: a write there shows within a moment, in every session, idle or not, and the band stays up after your turn ends. A folder added with `/progress watch` is checked every 2 s.
+- A `pid` is checked every 5 s; a watcher command runs every second while its run is shown, every 5 s while not.
+- A run is **live** while updated within its `idleBuffer`, or while its `pid` runs. It **ends** when you say so (`finished`, a done/failed state, or deleting the file). It goes **stale** when quiet past `idleBuffer` with no `pid`, and **stopped** when its `pid` exits first. Stale and stopped runs are dimmed, and a live run anywhere is shown before them.
+- An ended run whose last update is older than its `idleBuffer` is not shown at all.
 - Remove the file once the user no longer needs it.
 
 `/progress` says what is shown and from where. `/progress show [session | central | <folder>]` pins a source for this session (no argument: back to automatic); `/progress hide` hides the current run; `/progress watch <folder>` and `unwatch <folder>` add and remove a folder.

@@ -27,32 +27,61 @@ const BAND = {
   props: { hasSurvey: false, isWorking: false, maxRows: 10, bodyColumns: 140 } as RenderPropsOf['AbovePrompt'],
 } as const
 
+// A file's modified time follows its content, so a changed spec reads as a changed file.
+const mtimeOf = (spec: unknown) => {
+  let h = 0
+  for (const c of JSON.stringify(spec) ?? '') h = (h * 31 + c.charCodeAt(0)) % 997
+  return NOW - 1000 - h
+}
+
 // Stands for the engine: the spec files in the progress folder (the test may add more),
-// a clock the test moves, and HOME. `scans` counts the folder listings: one per check.
+// a clock the test moves, and HOME. `scans` counts the folder listings. `io.torn` makes
+// every read return a file cut off mid-write; `io.run` answers `$.process.run`.
 const files = (on: On, specs: Record<string, Spec>, env: Record<string, string> = { HOME: '/h' }, dir = DIR) => {
   const scans = { count: 0 }
+  const io = {
+    torn: false,
+    stats: 0,
+    run: (argv: readonly string[]) => ({ exitCode: 0, stdout: '', stderr: '' }) as { exitCode: number; stdout: string; stderr: string },
+  }
   mock.env(on, env)
   const clock = mock.clock(on, { now: NOW })
   on('fs.exists', ($, e) => ({ value: e.path === dir }))
   on('fs.list', () => {
     scans.count += 1
     return {
-      value: Object.keys(specs).map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: NOW - 1000, isLink: false })),
+      value: Object.keys(specs).map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: mtimeOf(specs[name]), isLink: false })),
     }
   })
-  on('fs.read', ($, e) => ({ value: JSON.stringify(specs[e.path.slice(dir.length + 1)]) }))
-  on('fs.stat', () => ({ value: { kind: 'file' as const, size: 1, mtimeMs: NOW - 1000, isLink: false } }))
+  on('fs.read', ($, e) => ({ value: io.torn ? '{"title": "UI te' : JSON.stringify(specs[e.path.slice(dir.length + 1)]) }))
+  on('fs.stat', ($, e) => {
+    io.stats += 1
+    const name = e.path.slice(dir.length + 1)
+    if (!(name in specs)) throw new Error('ENOENT')
+    return { value: { kind: 'file' as const, size: 1, mtimeMs: mtimeOf(specs[name]), isLink: false } }
+  })
+  on('process.run', ($, e) => ({ value: io.run(e.argv) }) as any)
   on('command.register', ($, e) => ({ value: { command: e.name } }))
   on('session.start', ($, e) => ({ cwd: e.cwd }))
+  on('classic.SessionStart', () => ({}))
+  on('classic.FileChanged', () => ({}))
   on('ui.render', ($, e) => {
     const { Text } = $.ui.resolve(e)
     return <Text>engine band</Text>
   })
   on('prompt.submit', ($, e) => ({ text: e.text }))
-  return { clock, scans }
+  return { clock, scans, io }
 }
 
 const start = ($: Engine) => $.session.start({ cwd: '/h', surface: 'terminal', isInteractive: true })
+// A session the module saw start: the engine watches its folders from here.
+const startWatched = async ($: Engine) => {
+  await start($)
+  return $.classic.SessionStart({ source: 'startup' } as any)
+}
+const changed = ($: Engine, name: string, event: 'add' | 'change' | 'unlink' = 'change') =>
+  $.classic.FileChanged({ file_path: `${DIR}/${name}`, event } as any)
+const mount = ($: Engine) => $.ui.mount({ plugin: 'progress-band', surface: 'terminal', ...BAND })
 
 test('draws the title, summary and one bar per entry', async ($, on) => {
   files(on, { 'tests.json': RUN })
@@ -76,41 +105,123 @@ test('leaves out a run that has not changed for five minutes', async ($, on) => 
   await ui.unmount()
 })
 
-test('checks every second while live, then hides and stops five minutes after the last change', async ($, on) => {
-  const { clock, scans } = files(on, { 'tests.json': RUN })
-  await start($)
-  const before = scans.count
-  await clock.advance(3000)
-  expect(scans.count - before).toBe(3)
-
-  await clock.advance(5 * 60 * 1000)
-  const ui = await $.ui.mount({ plugin: 'progress-band', surface: 'terminal', ...BAND })
-  expect(await ui.find({ type: 'Text', text: /UI tests/ })).toBeUndefined()
-  await ui.unmount()
-
+test('watched from the start: nothing is listed on a timer; a write shows at its event, with no prompt', async ($, on) => {
+  const specs: Record<string, Spec> = {}
+  const { clock, scans } = files(on, specs)
+  const started = await startWatched($)
+  expect((started as any).watchPaths).toEqual([DIR])
   const asleep = scans.count
   await clock.advance(10 * 60 * 1000)
   expect(scans.count).toBe(asleep)
+
+  specs['tests.json'] = { ...RUN, updatedAt: clock.now() }
+  await changed($, 'tests.json', 'add')
+  let ui = await mount($)
+  expect(await ui.find({ type: 'Text', text: /UI tests · feature\/x/ })).toBeDefined()
+  await ui.unmount()
+  // An event reads that file alone.
+  expect(scans.count).toBe(asleep)
+
+  specs['tests.json'] = { ...RUN, summary: '2/2 done', updatedAt: clock.now() + 1 }
+  await clock.advance(1000)
+  await changed($, 'tests.json')
+  ui = await mount($)
+  expect(await ui.find({ type: 'Text', text: /2\/2 done/ })).toBeDefined()
+  await ui.unmount()
+
+  // Deleted: gone at its event.
+  delete specs['tests.json']
+  await changed($, 'tests.json', 'unlink')
+  await clock.advance(250)
+  ui = await mount($)
+  expect(await ui.find({ type: 'Text', text: /UI tests/ })).toBeUndefined()
+  await ui.unmount()
 })
 
-test('asleep, a prompt looks once and wakes the band when a run has started', async ($, on) => {
+test('quiet past its idle buffer a run goes stale, then hides, on timers alone', async ($, on) => {
+  const { clock, scans } = files(on, { 'tests.json': RUN })
+  await startWatched($)
+
+  // Six minutes without an update: still drawn, dimmed, saying so.
+  await clock.advance(6 * 60 * 1000)
+  let ui = await mount($)
+  expect(await ui.find({ type: 'Text', text: /UI tests/ })).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /no update for/ }))?.text).toContain('no update for 6m')
+  // Faded: the bars lose their colour and dim; the note says why, in the warning colour.
+  expect((await ui.find({ type: 'Text', text: /^  · no update for/ }))?.props).toMatchObject({ color: 'warning' })
+  expect(((await ui.findAll({ type: 'Text' })) as any[]).filter(t => t.props?.color === 'success' || t.props?.color === 'error')).toHaveLength(0)
+  expect((await ui.find({ type: 'Text', text: /^█+$/ }))?.props).toMatchObject({ dimColor: true })
+  await ui.unmount()
+  const d = await $.ui.mount({ plugin: 'progress-band', surface: 'desktop', ...BAND })
+  const svgs = ((await d.findAll({ type: 'Svg' })) as any[]).map(x => String(x.props?.source ?? ''))
+  expect(svgs[0]).toContain('opacity="0.4"')
+  await d.unmount()
+
+  // Past 5 + 25 minutes: hidden; then no timer at all.
+  await clock.advance(25 * 60 * 1000)
+  ui = await mount($)
+  expect(await ui.find({ type: 'Text', text: /UI tests/ })).toBeUndefined()
+  await ui.unmount()
+  const asleep = scans.count
+  await clock.advance(30 * 60 * 1000)
+  expect(scans.count).toBe(asleep)
+})
+
+test('a shown run quiet for 15 s has its folder listed every 10 s, for a missed event', async ($, on) => {
+  const specs: Record<string, Spec> = { 'tests.json': RUN }
+  const { clock, scans } = files(on, specs)
+  await startWatched($)
+  const before = scans.count
+  await clock.advance(14 * 1000)
+  expect(scans.count).toBe(before)
+  // No event comes for this write; the backstop finds it.
+  specs['tests.json'] = { ...RUN, summary: 'missed event', updatedAt: clock.now() }
+  await clock.advance(12 * 1000)
+  expect(scans.count - before).toBe(1)
+  const ui = await mount($)
+  expect(await ui.find({ type: 'Text', text: /missed event/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('loaded mid-session, nothing is watched: the folder is listed every 2 s', async ($, on) => {
   const specs: Record<string, Spec> = {}
   const { clock, scans } = files(on, specs)
   await start($)
-  const asleep = scans.count
-  await clock.advance(60 * 1000)
-  expect(scans.count).toBe(asleep)
-
+  const before = scans.count
+  await clock.advance(4000)
+  expect(scans.count - before).toBe(2)
   specs['tests.json'] = { ...RUN, updatedAt: clock.now() }
-  await $.prompt.submit({ text: 'run the tests' } as any)
-  await clock.settle()
-  const ui = await $.ui.mount({ plugin: 'progress-band', surface: 'terminal', ...BAND })
+  await clock.advance(2000)
+  const ui = await mount($)
   expect(await ui.find({ type: 'Text', text: /UI tests · feature\/x/ })).toBeDefined()
   await ui.unmount()
+})
 
-  const woke = scans.count
-  await clock.advance(2000)
-  expect(scans.count - woke).toBe(2)
+test('a burst of writes draws at most every 250 ms', async ($, on) => {
+  const specs: Record<string, Spec> = { 'tests.json': RUN }
+  const { clock } = files(on, specs)
+  await startWatched($)
+  const ui = await mount($)
+  for (let i = 1; i <= 5; i++) {
+    specs['tests.json'] = { ...RUN, summary: `step ${i}`, updatedAt: clock.now() }
+    await clock.advance(50)
+    await changed($, 'tests.json')
+  }
+  // The last write is drawn once the 250 ms are up.
+  await clock.advance(250)
+  expect(await ui.find({ type: 'Text', text: /step 5/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a prompt looks once more, for what nothing reported', async ($, on) => {
+  const specs: Record<string, Spec> = {}
+  const { clock } = files(on, specs)
+  await startWatched($)
+  specs['tests.json'] = { ...RUN, updatedAt: clock.now() }
+  await $.prompt.submit({ text: 'run the tests' } as any)
+  const ui = await mount($)
+  expect(await ui.find({ type: 'Text', text: /UI tests · feature\/x/ })).toBeDefined()
+  await ui.unmount()
 })
 
 test('another account reads the progress folder in its own config folder', async ($, on) => {
@@ -140,4 +251,272 @@ test('off the terminal: no rule, and each bar keeps its passed and failed shares
   const term = await $.ui.mount({ plugin: 'progress-band', surface: 'terminal', ...BAND })
   expect(await term.find({ type: 'Text', text: /^─+$/ })).toBeDefined()
   await term.unmount()
+})
+
+test('a spec with an idleBuffer stays live that long after its last update', async ($, on) => {
+  files(on, { 'slow.json': { ...RUN, idleBuffer: 20 * 60, updatedAt: NOW - 12 * 60 * 1000 } })
+  await start($)
+  const ui = await $.ui.mount({ plugin: 'progress-band', surface: 'terminal', ...BAND })
+  expect(await ui.find({ type: 'Text', text: /UI tests/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a run stale for under a minute says so in seconds', async ($, on) => {
+  files(on, { 'quick.json': { ...RUN, idleBuffer: 10, updatedAt: NOW - 17 * 1000 } })
+  await start($)
+  const ui = await $.ui.mount({ plugin: 'progress-band', surface: 'terminal', ...BAND })
+  expect((await ui.find({ type: 'Text', text: /no update for/ }))?.text).toContain('no update for 15s')
+  await ui.unmount()
+})
+
+test('a short idleBuffer makes a quiet run stale sooner than five minutes', async ($, on) => {
+  files(on, { 'quick.json': { ...RUN, idleBuffer: 30, updatedAt: NOW - 2 * 60 * 1000 } })
+  await start($)
+  const ui = await $.ui.mount({ plugin: 'progress-band', surface: 'terminal', ...BAND })
+  expect((await ui.find({ type: 'Text', text: /no update for/ }))?.text).toContain('no update for 2m')
+  await ui.unmount()
+})
+
+test('updatedAt in seconds is read as seconds', async ($, on) => {
+  files(on, { 'tests.json': { ...RUN, updatedAt: Math.floor((NOW - 1000) / 1000) } })
+  await start($)
+  const ui = await $.ui.mount({ plugin: 'progress-band', surface: 'terminal', ...BAND })
+  expect(await ui.find({ type: 'Text', text: /UI tests/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a read that lands mid-write keeps the band up', async ($, on) => {
+  const specs: Record<string, Spec> = { 'tests.json': RUN }
+  const { clock, io } = files(on, specs)
+  await startWatched($)
+  io.torn = true
+  specs['tests.json'] = { ...RUN, summary: 'next', updatedAt: clock.now() }
+  await changed($, 'tests.json')
+  await clock.advance(5000)
+  const ui = await $.ui.mount({ plugin: 'progress-band', surface: 'terminal', ...BAND })
+  expect(await ui.find({ type: 'Text', text: /UI tests · feature\/x/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a finished run shows its result briefly, then hides', async ($, on) => {
+  const specs: Record<string, Spec> = { 'tests.json': RUN }
+  const { clock } = files(on, specs)
+  await startWatched($)
+  specs['tests.json'] = { ...RUN, state: 'done', finished: true, summary: 'all passed', updatedAt: clock.now() }
+  await changed($, 'tests.json')
+  await clock.advance(3000)
+  let ui = await $.ui.mount({ plugin: 'progress-band', surface: 'terminal', ...BAND })
+  expect(await ui.find({ type: 'Text', text: /all passed/ })).toBeDefined()
+  await ui.unmount()
+  await clock.advance(15_000)
+  ui = await $.ui.mount({ plugin: 'progress-band', surface: 'terminal', ...BAND })
+  expect(await ui.find({ type: 'Text', text: /UI tests/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a running pid keeps a quiet run live; once it exits, the run shows stopped, then hides', async ($, on) => {
+  const { clock, io } = files(on, { 'tests.json': { ...RUN, pid: 4242 } })
+  let alive = true
+  let checks = 0
+  io.run = argv => {
+    if (argv[0] === 'kill') checks += 1
+    return { exitCode: argv[0] === 'kill' && !alive ? 1 : 0, stdout: '', stderr: '' }
+  }
+  await startWatched($)
+  await clock.advance(20 * 60 * 1000)
+  let ui = await $.ui.mount({ plugin: 'progress-band', surface: 'terminal', ...BAND })
+  expect(await ui.find({ type: 'Text', text: /UI tests/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /no update|stopped/ })).toBeUndefined()
+  await ui.unmount()
+
+  // Checked every 5 s, not every second.
+  expect(checks).toBeLessThanOrEqual(20 * 60 / 5 + 2)
+  alive = false
+  await clock.advance(5000)
+  ui = await $.ui.mount({ plugin: 'progress-band', surface: 'terminal', ...BAND })
+  expect((await ui.find({ type: 'Text', text: /stopped/ }))?.text).toContain('stopped')
+  await ui.unmount()
+
+  await clock.advance(3 * 60 * 1000)
+  ui = await $.ui.mount({ plugin: 'progress-band', surface: 'terminal', ...BAND })
+  expect(await ui.find({ type: 'Text', text: /UI tests/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test("a watcher's spec without updatedAt is as new as its output's last change", async ($, on) => {
+  const { clock, io } = files(on, { 'watch.json': { command: ['parse'] } as any })
+  let out: Spec = { ...RUN, updatedAt: undefined, summary: 'step 1' }
+  io.run = () => ({ exitCode: 0, stdout: JSON.stringify(out), stderr: '' })
+  await startWatched($)
+  // The watcher file is old, but its output keeps changing: live.
+  await clock.advance(4 * 60 * 1000)
+  out = { ...out, summary: 'step 2' }
+  await clock.advance(4 * 60 * 1000)
+  let ui = await $.ui.mount({ plugin: 'progress-band', surface: 'terminal', ...BAND })
+  expect(await ui.find({ type: 'Text', text: /step 2/ })).toBeDefined()
+  await ui.unmount()
+  // Output unchanged for over five minutes: stale.
+  await clock.advance(2 * 60 * 1000)
+  ui = await $.ui.mount({ plugin: 'progress-band', surface: 'terminal', ...BAND })
+  expect(await ui.find({ type: 'Text', text: /no update for/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a failed state alone ends a run: the result shows briefly, then hides', async ($, on) => {
+  const specs: Record<string, Spec> = { 'tests.json': RUN }
+  const { clock } = files(on, specs)
+  await startWatched($)
+  specs['tests.json'] = { ...RUN, state: 'failed', summary: '3 failed', updatedAt: clock.now() }
+  await changed($, 'tests.json')
+  await clock.advance(3000)
+  let ui = await mount($)
+  expect(await ui.find({ type: 'Text', text: /3 failed/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /no update|stopped/ })).toBeUndefined()
+  await ui.unmount()
+  await clock.advance(15_000)
+  ui = await mount($)
+  expect(await ui.find({ type: 'Text', text: /UI tests/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a run quiet for over an hour says so in hours and minutes', async ($, on) => {
+  files(on, { 'long.json': { ...RUN, idleBuffer: 3600, updatedAt: NOW - 65 * 60 * 1000 } })
+  await startWatched($)
+  const ui = await mount($)
+  expect((await ui.find({ type: 'Text', text: /no update for/ }))?.text).toContain('no update for 1h 5m')
+  await ui.unmount()
+})
+
+test('a running pid keeps a run live for at most 24 h after its last update', async ($, on) => {
+  const { io } = files(on, { 'old.json': { ...RUN, pid: 4242, updatedAt: NOW - 25 * 60 * 60 * 1000 } })
+  io.run = () => ({ exitCode: 0, stdout: '', stderr: '' })
+  await startWatched($)
+  const ui = await mount($)
+  expect(await ui.find({ type: 'Text', text: /UI tests/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('events for other files are ignored: not .json, or outside its folders', async ($, on) => {
+  const specs: Record<string, Spec> = { 'tests.json': RUN }
+  const { clock, io } = files(on, specs)
+  await startWatched($)
+  const before = io.stats
+  await clock.advance(1000)
+  await $.classic.FileChanged({ file_path: `${DIR}/notes.txt`, event: 'change' } as any)
+  await $.classic.FileChanged({ file_path: '/h/elsewhere/build.json', event: 'add' } as any)
+  expect(io.stats).toBe(before)
+})
+
+test('a rename over the file, reported as delete then add, does not blink', async ($, on) => {
+  const specs: Record<string, Spec> = { 'tests.json': RUN }
+  const { clock } = files(on, specs)
+  await startWatched($)
+  // The new file is already in place when the delete is reported.
+  specs['tests.json'] = { ...RUN, summary: 'renamed in', updatedAt: clock.now() }
+  await clock.advance(1000)
+  await changed($, 'tests.json', 'unlink')
+  let ui = await mount($)
+  expect(await ui.find({ type: 'Text', text: /UI tests/ })).toBeDefined()
+  await ui.unmount()
+  await changed($, 'tests.json', 'add')
+  await clock.advance(250)
+  ui = await mount($)
+  expect(await ui.find({ type: 'Text', text: /renamed in/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a watcher runs every second while shown, every 5 s while another run is', async ($, on) => {
+  const specs: Record<string, Spec> = { 'watch.json': { command: ['parse'] } as any }
+  const { clock, io } = files(on, specs)
+  let runs = 0
+  let n = 0
+  io.run = argv => {
+    if (argv[0] === 'parse') {
+      runs += 1
+      n += 1
+    }
+    return { exitCode: 0, stdout: JSON.stringify({ ...RUN, title: 'Parsed', summary: `n${n}`, updatedAt: undefined }), stderr: '' }
+  }
+  await startWatched($)
+  let before = runs
+  await clock.advance(5000)
+  expect(runs - before).toBeGreaterThanOrEqual(4)
+  // A newer plain run takes the band; the watcher drops to every 5 s.
+  specs['tests.json'] = { ...RUN, updatedAt: clock.now() + 60_000 }
+  await changed($, 'tests.json', 'add')
+  await clock.advance(1000)
+  before = runs
+  await clock.advance(10_000)
+  expect(runs - before).toBeLessThanOrEqual(3)
+  expect(runs - before).toBeGreaterThanOrEqual(1)
+})
+
+test('a watcher that fails keeps its last good output', async ($, on) => {
+  const { clock, io } = files(on, { 'watch.json': { command: ['parse'] } as any })
+  let ok = true
+  io.run = () => (ok
+    ? { exitCode: 0, stdout: JSON.stringify({ ...RUN, summary: 'from the watcher', updatedAt: undefined }), stderr: '' }
+    : { exitCode: 1, stdout: '', stderr: 'boom' })
+  await startWatched($)
+  ok = false
+  await clock.advance(5000)
+  const ui = await mount($)
+  expect(await ui.find({ type: 'Text', text: /from the watcher/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a read that lands mid-write is tried again 300 ms later, with no further event', async ($, on) => {
+  const specs: Record<string, Spec> = { 'tests.json': RUN }
+  const { clock, io } = files(on, specs)
+  await startWatched($)
+  io.torn = true
+  specs['tests.json'] = { ...RUN, summary: 'written whole', updatedAt: clock.now() }
+  await changed($, 'tests.json')
+  // The write finishes; no event says so.
+  io.torn = false
+  await clock.advance(350)
+  const ui = await mount($)
+  expect(await ui.find({ type: 'Text', text: /written whole/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('events that keep failing to read do not hold off the backstop', async ($, on) => {
+  const specs: Record<string, Spec> = { 'tests.json': RUN }
+  const { clock, io, scans } = files(on, specs)
+  await startWatched($)
+  io.torn = true
+  const before = scans.count
+  for (let i = 0; i < 100; i++) {
+    specs['tests.json'] = { ...RUN, summary: `torn ${i}`, updatedAt: clock.now() }
+    await changed($, 'tests.json')
+    await clock.advance(300)
+  }
+  // 30 s of events, none read whole: the folder was still listed by the backstop.
+  expect(scans.count).toBeGreaterThan(before)
+})
+
+test('a file rewritten in place, with no events at all, is caught by the backstop and then followed every second', async ($, on) => {
+  const specs: Record<string, Spec> = { 'tests.json': { ...RUN, state: 'done', finished: true } }
+  const { clock } = files(on, specs)
+  await startWatched($)
+  // A new run in the same file; the watch reports none of its writes.
+  let i = 0
+  const write = () => {
+    i += 1
+    specs['tests.json'] = { ...RUN, id: 'run-2', summary: `write ${i}`, updatedAt: clock.now() }
+  }
+  for (let t = 0; t < 30; t++) {
+    write()
+    await clock.advance(1000)
+  }
+  let ui = await mount($)
+  const first = (await ui.find({ type: 'Text', text: /write \d+/ }))?.text ?? ''
+  expect(first).toContain('write')
+  await ui.unmount()
+  // Caught once, it is checked every second: the band keeps up with each write.
+  write()
+  await clock.advance(1000)
+  ui = await mount($)
+  expect(await ui.find({ type: 'Text', text: new RegExp(`write ${i}\\b`) })).toBeDefined()
+  await ui.unmount()
 })

@@ -16,27 +16,41 @@ const BAND = {
   props: { hasSurvey: false, isWorking: false, maxRows: 10, bodyColumns: 140 } as RenderPropsOf['AbovePrompt'],
 } as const
 
+// A file's modified time follows its content, so a changed spec reads as a changed file.
+const mtimeOf = (spec: unknown) => {
+  let h = 0
+  for (const c of JSON.stringify(spec) ?? '') h = (h * 31 + c.charCodeAt(0)) % 997
+  return NOW - 1000 - h
+}
+
 // Stands for the engine: a set of folders, each with its spec files.
 function folders(on: On, byDir: Record<string, Record<string, Spec>>) {
   mock.env(on, { HOME: '/h' })
-  mock.clock(on, { now: NOW })
+  const clock = mock.clock(on, { now: NOW })
   on('session.id', () => ({ value: 'S1' }) as any)
   on('session.cwd', () => ({ value: '/h/work' }) as any)
   on('fs.exists', ($, e) => ({ value: e.path in byDir }))
   on('fs.list', ($, e) => ({
-    value: Object.keys(byDir[e.path] ?? {}).map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: NOW - 1000, isLink: false })),
+    value: Object.keys(byDir[e.path] ?? {}).map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: mtimeOf(byDir[e.path]?.[name]), isLink: false })),
   }))
   on('fs.read', ($, e) => {
     const dir = e.path.slice(0, e.path.lastIndexOf('/'))
     return { value: JSON.stringify(byDir[dir]?.[e.path.slice(dir.length + 1)]) }
   })
   on('fs.stat', () => ({ value: { kind: 'file' as const, size: 1, mtimeMs: NOW - 1000, isLink: false } }))
+  const ran: string[] = []
+  on('process.run', ($, e) => {
+    ran.push(e.argv.join(' '))
+    return { value: { exitCode: 0, stdout: '', stderr: '' } } as any
+  })
   on('command.register', ($, e) => ({ value: { command: e.name } }))
   on('session.start', ($, e) => ({ cwd: e.cwd }))
+  on('classic.SessionStart', () => ({}))
   on('ui.render', ($, e) => {
     const { Text } = $.ui.resolve(e)
     return <Text>engine band</Text>
   })
+  return { clock, ran }
 }
 
 const start = ($: Engine) => $.session.start({ cwd: '/h/work', surface: 'terminal', isInteractive: true })
@@ -54,6 +68,15 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.unmount()
   })
 }
+
+test('a live run elsewhere comes before a stale one in this session', async ($, on) => {
+  folders(on, { [CENTRAL]: { 'build.json': spec('Release build', 500) }, [SESSION]: { 'tests.json': spec('Unit tests', 10 * 60 * 1000) } })
+  await start($)
+  const ui = await band($)
+  expect((await ui.find({ type: 'Text', text: /Release build/ }))?.text).toContain('Release build')
+  expect((await ui.find({ type: 'Text', text: /^central · \+1$/ }))?.text).toBe('central · +1')
+  await ui.unmount()
+})
 
 test('with no session run, central shows, labelled central', async ($, on) => {
   folders(on, { [CENTRAL]: { 'build.json': spec('Release build') } })
@@ -122,4 +145,69 @@ test('the desktop band has a close control that hides the run; the terminal has 
   await ui.press({ key: 'progress-hide' } as any)
   expect((await ui.find({ type: 'Text', text: /Unit tests/ }))?.text).toBeUndefined()
   await ui.unmount()
+})
+
+test('a folder watched mid-session is listed every 2 s; /progress says which folders are watched and which polled', async ($, on) => {
+  const byDir: Record<string, Record<string, Spec>> = { [CENTRAL]: {}, [SESSION]: {}, [JOBS]: {} }
+  const { clock } = folders(on, byDir)
+  await start($)
+  const started = await $.classic.SessionStart({ source: 'startup' } as any)
+  expect((started as any).watchPaths).toEqual([CENTRAL, SESSION])
+  await run($, 'watch ~/jobs/imports')
+  byDir[JOBS]!['import.json'] = spec('Nightly import')
+  // Nothing watches it, so a timer lists it: within 2 s, with no prompt.
+  await clock.advance(2000)
+  const ui = await band($)
+  expect((await ui.find({ type: 'Text', text: /Nightly import/ }))?.text).toContain('Nightly import')
+  await ui.unmount()
+  const report = (await run($, '')) as any
+  expect(report.text).toContain(`session: ${SESSION} (watched)`)
+  expect(report.text).toContain(`central: ${CENTRAL} (watched)`)
+  expect(report.text).toContain(`imports: ${JOBS} (polled every 2 s)`)
+})
+
+test('Always-watch folders are watched from the start, after the session and central folders', { options: { folders: '~/jobs/imports, ~/missing' } } as any, async ($, on) => {
+  folders(on, { [CENTRAL]: {}, [SESSION]: {}, [JOBS]: {} })
+  await start($)
+  const started = await $.classic.SessionStart({ source: 'startup' } as any)
+  // A folder that is not there is not named to the watch.
+  expect((started as any).watchPaths).toEqual([CENTRAL, SESSION, JOBS])
+})
+
+test('/progress hide hides the run until one with another id appears', async ($, on) => {
+  const byDir: Record<string, Record<string, Spec>> = { [SESSION]: { 'tests.json': spec('Unit tests') } }
+  folders(on, byDir)
+  await start($)
+  expect(((await run($, 'hide')) as any).text).toContain('Hidden until a new run: Unit tests')
+  let ui = await band($)
+  expect(await ui.find({ type: 'Text', text: /Unit tests/ })).toBeUndefined()
+  await ui.unmount()
+  byDir[SESSION]!['tests.json'] = spec('Unit tests, again')
+  await run($, '')
+  ui = await band($)
+  expect((await ui.find({ type: 'Text', text: /Unit tests, again/ }))?.text).toContain('Unit tests, again')
+  await ui.unmount()
+})
+
+test("each subagent's brief names this session's folder", async ($, on) => {
+  folders(on, {})
+  let brief = ''
+  on('agent.spawn', ($, e) => {
+    brief = e.prompt
+    return { model: 'm', agentId: 'a1' } as any
+  })
+  await start($)
+  await ($ as any).agent.spawn({ prompt: 'Run the tests.', tool_use_id: 't1' })
+  expect(brief).toContain('Run the tests.')
+  expect(brief).toContain(SESSION)
+})
+
+test("the session's folder is removed when the session ends, but not on /clear", async ($, on) => {
+  const { ran } = folders(on, {})
+  on('session.end', ($, e) => ({ sessionId: e.sessionId }) as any)
+  await start($)
+  await ($ as any).session.end({ reason: 'clear', sessionId: 'S1', resume: {} })
+  expect(ran.filter(r => r.startsWith('rm '))).toHaveLength(0)
+  await ($ as any).session.end({ reason: 'prompt_input_exit', sessionId: 'S1', resume: {} })
+  expect(ran).toContain(`rm -rf ${SESSION}`)
 })

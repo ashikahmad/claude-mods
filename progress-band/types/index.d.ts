@@ -17,11 +17,23 @@ export type Spec = {
   title: string
   summary?: string
   state?: 'pending' | 'running' | 'done' | 'failed' | 'warning'
+  /** The run is over: the band shows it briefly, then hides. A done or failed state says the same. */
   finished?: boolean
-  /** Milliseconds since the epoch; the file's mtime when absent. */
+  /** The process doing the work: while it runs the run stays live, however quiet; once it
+   *  exits without the run ending, the band says stopped. */
+  pid?: number
+  /** Milliseconds since the epoch (seconds are read as seconds); the file's mtime when
+   *  absent, or for a watcher, when its output last changed. */
   updatedAt?: number
+  /** Seconds the spec stays live after its last update (then it is stale): the writer's
+   *  estimate of its longest quiet stretch. 300 when absent; held to 10 s – 24 h. */
+  idleBuffer?: number
   bars?: Bar[]
 }
+
+/** What the band makes of a run: updated lately (or its pid running), just ended, quiet
+ *  past its idle buffer, or its pid gone without ending. */
+export type RunStatus = 'live' | 'ended' | 'stale' | 'stopped'
 
 /** Where a spec was found: this session's folder, a watched folder, or the account's. */
 export type SourceKind = 'session' | 'folder' | 'central'
@@ -36,6 +48,9 @@ export type Shown = {
   label: string
   /** Other sources with a live spec, not shown. */
   others: number
+  status: RunStatus
+  /** Milliseconds since its last update. */
+  quietMs: number
 }
 
 /** What `/progress show` pinned the band to; absent, it picks. */

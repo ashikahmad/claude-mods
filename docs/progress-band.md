@@ -15,9 +15,25 @@ to four bars.
   `<config>` is `$CLAUDE_CONFIG_DIR` when that is set, else `~/.claude`. With several live, it shows
   the session's first, then watched folders, then central (`session · +1` says one more is live).
 - A file is either a **spec** (`title`, `summary`, `state`, `bars`, …), rewritten as the work moves
-  on, or a **watcher** (`{"command": [argv]}`) whose output is the spec, run every second while live.
-- Asleep, it does not poll: it looks at session start, each prompt, after each tool call and at each
-  turn's end. A spec updated in the last 5 minutes keeps it live; after that it hides again.
+  on, or a **watcher** (`{"command": [argv]}`) whose output is the spec, run every second while shown.
+- A run ends when its writer says so: `finished: true` or a done/failed state shows the result for
+  about 10 seconds, then hides it; deleting the file hides it at once. Until then:
+  - **live** while updated within its `idleBuffer` (seconds; 5 minutes when absent), or while its
+    `pid` runs, however quiet;
+  - **stale** when quiet past that with no `pid`: dimmed, "no update for 12m", hidden 25 minutes later;
+  - **stopped** when its `pid` exits without ending the run: dimmed, hidden 2 minutes later.
+
+  A live run is shown before a stale or stopped one, whichever folder it is in.
+- It learns of changes without asking: the session, central and **Always watch** folders are watched
+  from session start, so a write there shows within a moment in every session, idle or not; only
+  the changed file is read. A folder added mid-session with `/progress watch`, or every folder when
+  the mod was installed or updated mid-session, is checked every 2 seconds instead. The watch
+  sends nothing for a file rewritten in place until it stops changing, so a watched folder with a
+  file changed in the last 30 minutes is checked every 10 seconds once quiet, and a file caught
+  changing without an event is then checked every second; a `pid` is checked every 5 seconds; state changes come from a single timer. With nothing to show and
+  every folder watched, it does no work at all. `/progress` lists each folder as watched or polled.
+- A read that catches a file mid-write, or a watcher run that fails, keeps the last good spec. A
+  watcher's spec without `updatedAt` counts as updated when its output last changed.
 - `/progress` says what is shown and from where. `/progress show [session | central | <folder>]` pins
   a source for this session (no argument: automatic again); `/progress hide` hides the current run
   until a new one starts; `/progress watch <folder>` / `unwatch <folder>`.
@@ -28,13 +44,13 @@ to four bars.
 - Its skill tells Claude the file format, so Claude can drive the band for builds and test runs.
 
 **A watcher runs a command.** Anything that can write a `.json` file into the progress folder can
-make the band run a command every second, as you. Keep those folders, and any you watch, yours alone.
+make the band run a command every few seconds, as you. Keep those folders, and any you watch, yours alone.
 
 ## Privacy
 
 - It runs on your machine, inside Claude Code, and sends nothing anywhere.
 - It reads its progress folders. A **watcher** file in one of them makes it run a
-  command every second while live, as you: keep those folders yours alone.
+  command every few seconds while it has a run, as you: keep those folders yours alone.
 
 ## Install
 
