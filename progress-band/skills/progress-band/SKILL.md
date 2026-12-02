@@ -42,7 +42,7 @@ S1 ██████████ 100/100 ✓   S2 █████████�
 }
 ```
 
-- Only `title` is required. With no `bars`, only line 1 shows. The band draws at most 4 bars.
+- Only `title` is required. With no `bars`, only line 1 shows. The band draws at most 4 bars, in a grid of rows when the band is too narrow for one; short labels keep them on one row.
 - The summary is drawn muted, in no colour; `state` `done` or `failed` ends the run (below).
 - `bars[].state`: `pending` (dim label), `running`, `done` (✓), `failed`. A bar with `failed > 0` shows ✗N and a red segment. `text` replaces the `done/total` count.
 - `bars[].color` colours a bar's passed part: `blue`, `purple`, `orange`, `teal`, `pink`, `green` or `yellow`; green when absent. Give colours when the bars are different things (platforms, stages, devices), the same colour for the same thing across runs, and none for bars of one kind (test shards). Red is not offered, and pink sits close to it, so keep pink for bars that seldom fail.

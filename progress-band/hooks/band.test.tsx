@@ -288,15 +288,96 @@ test("a bar's color paints its passed part on both surfaces; failed stays red; a
   await t.unmount()
 })
 
+test('narrow, bars move to more rows whole and evenly: four that fit three to a row go two by two', async ($, on) => {
+  // The widest bar's fixed part: "Android" + "88/110" + "✗2" + 3 = 18 columns, plus 6 cells.
+  const FOUR: Spec = {
+    ...RUN,
+    bars: [
+      { label: 'iOS', done: 72, total: 120, failed: 3 },
+      { label: 'Android', done: 88, total: 110, failed: 2 },
+      { label: 'WebApp', done: 50, total: 64, failed: 1 },
+      { label: 'Docs', done: 21, total: 30 },
+    ],
+  }
+  const specs: Record<string, Spec> = { 'tests.json': FOUR }
+  const { clock } = files(on, specs)
+  await startWatched($)
+  const layout = async (bodyColumns: number, surface: 'terminal' | 'desktop' = 'terminal') => {
+    const ui = await $.ui.mount({ plugin: 'progress-band', surface, ...BAND, props: { ...BAND.props, bodyColumns } })
+    const rows: string[][] = []
+    for (let r = 0; ; r++) {
+      const row = await ui.find({ key: `row-${r}` })
+      if (!row) break
+      const labels = ['iOS', 'Android', 'WebApp', 'Docs']
+      rows.push(((row as any).children ?? []).map((c: any) => /^bar-(\d)$/.exec(String(c.props?.key ?? ''))?.[1]).filter(Boolean).map((i: string) => labels[Number(i)]))
+    }
+    // Every bar fits the slot it was given.
+    for (const bar of (await ui.findAll({ type: 'Box' })).filter(b => /^bar-/.test(String((b as any).props?.key ?? '')))) {
+      const width = (bar as any).props?.width
+      if (typeof width === 'number') expect((bar.text ?? '').length).toBeLessThanOrEqual(width)
+    }
+    const empty = await ui.find({ key: 'empty-1-0' })
+    // Where each bar's own bar starts: the terminal's padded label, the desktop's label width.
+    const starts: number[] = []
+    // How long each bar's own bar is: the terminal's blocks, the desktop's bar Box width.
+    const lengths: number[] = []
+    for (let i = 0; i < 4; i++) {
+      const bar = (await ui.findAll({ type: 'Box' })).find(b => (b as any).props?.key === `bar-${i}`) as any
+      if (!bar) continue
+      const label = bar.children?.[0]
+      starts.push(surface === 'terminal' ? (label?.children ?? []).join('').length : label?.props?.minWidth ?? -1)
+      lengths.push(surface === 'terminal'
+        ? (bar.children ?? []).slice(1, 4).map((t: any) => (t.children ?? []).join('')).join('').length
+        : bar.children?.[1]?.props?.width ?? -1)
+    }
+    await ui.unmount()
+    return { rows, empty, starts, lengths }
+  }
+
+  // Wide: one row, as before.
+  const wide = await layout(140)
+  expect(wide.rows).toEqual([['iOS', 'Android', 'WebApp', 'Docs']])
+  // One row is not a grid: labels as written.
+  expect(wide.starts).toEqual([4, 8, 7, 5])
+  // Room for three: two by two, not three and one; each column's bars start together,
+  // iOS with WebApp and Android with Docs, whatever the labels.
+  const term = await layout(85)
+  expect(term.rows).toEqual([['iOS', 'Android'], ['WebApp', 'Docs']])
+  expect(term.starts).toEqual([7, 8, 7, 8])
+  const desk85 = await layout(85, 'desktop')
+  expect(desk85.rows).toEqual([['iOS', 'Android'], ['WebApp', 'Docs']])
+  expect(desk85.starts).toEqual([6, 7, 6, 7])
+  // And every bar is as long as every other, in both columns, on both surfaces.
+  expect(new Set(term.lengths).size).toBe(1)
+  expect(desk85.lengths).toEqual(term.lengths)
+  // Room for one: a bar to a row, all starting together.
+  const one = await layout(40)
+  expect(one.rows).toEqual([['iOS'], ['Android'], ['WebApp'], ['Docs']])
+  expect(one.starts).toEqual([8, 8, 8, 8])
+
+  // Three bars with room for two: two, then one; off the terminal the short row keeps an
+  // empty place, so its bar is as wide as those above.
+  specs['tests.json'] = { ...FOUR, bars: FOUR.bars!.slice(0, 3) }
+  await changed($, 'tests.json')
+  await clock.advance(300)
+  expect((await layout(60)).rows).toEqual([['iOS', 'Android'], ['WebApp']])
+  const desk = await layout(60, 'desktop')
+  expect(desk.rows).toEqual([['iOS', 'Android'], ['WebApp']])
+  expect(desk.empty).toBeDefined()
+})
+
 test('the summary is drawn muted and uncoloured, whatever the state', async ($, on) => {
   const specs: Record<string, Spec> = { 'tests.json': RUN }
-  files(on, specs)
+  const { clock } = files(on, specs)
   await startWatched($)
   for (const state of ['running', 'warning', 'done', 'failed'] as const) {
-    specs['tests.json'] = { ...RUN, state }
+    specs['tests.json'] = { ...RUN, id: `run-${state}`, title: `UI tests · ${state}`, state }
     await changed($, 'tests.json')
+    await clock.advance(300)
     for (const surface of ['terminal', 'desktop'] as const) {
       const ui = await $.ui.mount({ plugin: 'progress-band', surface, ...BAND })
+      // The run drawn is this state's.
+      expect(await ui.find({ type: 'Text', text: `UI tests · ${state}` })).toBeDefined()
       const props = (await ui.find({ type: 'Text', text: /^  \(1\/2 done · 70 passed · 1 failed\)$/ }))?.props
       expect(props).toMatchObject({ dimColor: true })
       expect(props?.color).toBeUndefined()

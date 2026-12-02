@@ -21,6 +21,10 @@ to four bars.
   means failed). The failed part and ✗ stay red and ✓ green, so pink, close to that red, is best kept
   for bars that seldom fail. In the terminal, blue, purple, teal and yellow are the terminal's own
   colours and follow its theme. Stale and stopped runs draw every bar grey.
+- Bars sit side by side. When the band is too narrow for them all, whole bars move to more rows,
+  as few as fit and spread evenly in a grid: four with room for three draw two by two, and three
+  with room for two draw two, then one at the same width. In a grid each column's labels are
+  padded to its widest, so its bars start together, and every bar in the grid is the same length.
 - A run ends when its writer says so: `finished: true` or a done/failed state shows the result for
   about 10 seconds, then hides it; deleting the file hides it at once. Until then:
   - **live** while updated within its `idleBuffer` (seconds; 5 minutes when absent), or while its

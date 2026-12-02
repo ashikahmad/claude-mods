@@ -69,6 +69,8 @@ const DRAW_MS = 250
 // A read that landed mid-write is tried again this soon.
 const RETRY_MS = 300
 const MAX_BARS = 4
+// A bar has at least this many cells; when its row cannot give it that, bars go to more rows.
+const MIN_CELLS = 6
 
 // What a bar's `color` names: the drawn bar's fill, and the terminal's colour for its blocks.
 // The terminal takes its own named colours where it has one, so they follow its theme; it has
@@ -654,9 +656,25 @@ export const register: Register = (on, opts) => {
     const markOf = (bar: Bar) =>
       bar.failed ? `✗${bar.failed}` : bar.state === 'done' ? '✓' : ''
     const gap = 3
-    const slot = bars.length ? Math.floor((e.props.bodyColumns - gap * (bars.length - 1)) / bars.length) : 0
+    // Each bar whole, in the fewest rows that give every bar MIN_CELLS, spread as evenly as
+    // they go: four bars that fit three to a row draw two by two, not three and one.
     const fixed = Math.max(0, ...bars.map(b => b.label.length + countOf(b).length + markOf(b).length + 3))
-    const cells = Math.max(6, Math.min(30, slot - fixed))
+    const slotFor = (n: number) => Math.floor((e.props.bodyColumns - gap * (n - 1)) / n)
+    let fit = bars.length
+    while (fit > 1 && slotFor(fit) - fixed < MIN_CELLS) fit -= 1
+    const rowCount = bars.length ? Math.ceil(bars.length / fit) : 0
+    const perRow = rowCount ? Math.ceil(bars.length / rowCount) : 0
+    const rows = Array.from({ length: rowCount }, (_, r) => bars.slice(r * perRow, (r + 1) * perRow))
+    const slot = perRow ? slotFor(perRow) : 0
+    const cells = Math.max(MIN_CELLS, Math.min(30, slot - fixed))
+    // In a grid each column's labels, counts and marks take the width of its widest, so its
+    // bars start and end together whatever their labels.
+    const grid = rowCount > 1
+    const widest = (f: (b: Bar) => number) =>
+      Array.from({ length: perRow }, (_, j) => Math.max(0, ...bars.filter((_, i) => i % perRow === j).map(f)))
+    const labelW = widest(b => b.label.length)
+    const countW = widest(b => countOf(b).length)
+    const markW = widest(b => markOf(b).length)
 
     // Off the terminal: a thin bar of its own, drawn as SVG so the passed part (the bar's
     // colour), the failed part (red) and what is left (a dim track) keep their shares; a
@@ -679,14 +697,22 @@ export const register: Register = (on, opts) => {
 
     const drawDrawn = (bar: Bar, i: number) => {
       const mark = markOf(bar)
+      const col = i % perRow
       return (
         <Box key={`bar-${i}`} flexDirection="row" alignItems="center" gap={1} flexGrow={1} minWidth={0}>
-          <Box flexShrink={0}><Text dimColor={faded || bar.state === 'pending'}>{bar.label}</Text></Box>
-          <Box flexGrow={1} minWidth={4}>
+          <Box flexShrink={0} minWidth={grid ? labelW[col] : undefined}><Text dimColor={faded || bar.state === 'pending'}>{bar.label}</Text></Box>
+          {/* One row: the bar fills what is left. A grid: every bar the terminal's cells
+              wide, so all columns' bars match, as they do there. */}
+          <Box {...(grid ? { width: cells, flexShrink: 0 } : { flexGrow: 1, minWidth: 4 })}>
             {Svg && <Svg source={svgBar(bar)} alt={`${bar.label} ${countOf(bar)}${bar.failed ? `, ${bar.failed} failed` : ''}`} height={6} />}
           </Box>
-          <Box flexShrink={0}><Text dimColor={faded}>{countOf(bar)}</Text></Box>
-          {mark && <Box flexShrink={0}>{faded ? <Text dimColor>{mark}</Text> : <Text color={bar.failed ? 'error' : 'success'}>{mark}</Text>}</Box>}
+          <Box flexShrink={0} minWidth={grid ? countW[col] : undefined}><Text dimColor={faded}>{countOf(bar)}</Text></Box>
+          {/* In a grid a column with any mark keeps its place, so a bar without one ends with the rest. */}
+          {(mark || (grid && markW[col] > 0)) && (
+            <Box flexShrink={0} minWidth={grid ? markW[col] : undefined}>
+              {mark ? (faded ? <Text dimColor>{mark}</Text> : <Text color={bar.failed ? 'error' : 'success'}>{mark}</Text>) : <Text> </Text>}
+            </Box>
+          )}
         </Box>
       )
     }
@@ -699,9 +725,10 @@ export const register: Register = (on, opts) => {
       const rest = Math.max(0, cells - passed - failed)
       const mark = markOf(bar)
 
+      // In a grid each bar takes its slot, so the columns line up row to row.
       return (
-        <Box key={`bar-${i}`} flexDirection="row">
-          <Text dimColor={faded || bar.state === 'pending'}>{bar.label} </Text>
+        <Box key={`bar-${i}`} flexDirection="row" width={rowCount > 1 ? slot : undefined} flexShrink={0}>
+          <Text dimColor={faded || bar.state === 'pending'}>{grid ? bar.label.padEnd(labelW[i % perRow]) : bar.label} </Text>
           {/* Stale or stopped: the whole bar dim, no colour, so it reads as not moving. */}
           {faded ? <Text dimColor>{'█'.repeat(passed + failed)}</Text> : <Text color={colorOf(bar).term}>{'█'.repeat(passed)}</Text>}
           {!faded && <Text color="error">{'█'.repeat(failed)}</Text>}
@@ -741,11 +768,16 @@ export const register: Register = (on, opts) => {
             </Box>
           )}
         </Box>
-        {bars.length > 0 && (
-          <Box flexDirection="row" gap={gap}>
-            {bars.map(isTerminal || !Svg ? drawBar : drawDrawn)}
+        {rows.map((row, r) => (
+          <Box key={`row-${r}`} flexDirection="row" gap={gap}>
+            {row.map((bar, j) => (isTerminal || !Svg ? drawBar : drawDrawn)(bar, r * perRow + j))}
+            {/* Off the terminal bars grow to fill their row: a short last row keeps
+                empty places, so its bars stay the width of those above. */}
+            {!isTerminal && Svg && Array.from({ length: perRow - row.length }, (_, k) => (
+              <Box key={`empty-${r}-${k}`} flexGrow={1} minWidth={0} />
+            ))}
           </Box>
-        )}
+        ))}
       </Box>
     )
   })
