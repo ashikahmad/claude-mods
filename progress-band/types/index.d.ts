@@ -1,5 +1,8 @@
 export type BarState = 'pending' | 'running' | 'done' | 'failed'
 
+/** The colours a bar may name. Red is left out: it means failed. */
+export type BarColor = 'blue' | 'purple' | 'orange' | 'teal' | 'pink' | 'green' | 'yellow'
+
 export type Bar = {
   label: string
   done: number
@@ -8,6 +11,9 @@ export type Bar = {
   state?: BarState
   /** Replaces the `done/total` count text. */
   text?: string
+  /** The passed part's colour; green when absent or not one of BarColor. The failed part
+   *  stays red, ✓ and ✗ keep theirs, and a stale or stopped run draws every bar grey. */
+  color?: BarColor
 }
 
 export type Spec = {
@@ -15,7 +21,9 @@ export type Spec = {
   id?: string
   icon?: string
   title: string
+  /** Drawn muted, beside the title. */
   summary?: string
+  /** A done or failed state ends the run; the others say nothing the band draws. */
   state?: 'pending' | 'running' | 'done' | 'failed' | 'warning'
   /** The run is over: the band shows it briefly, then hides. A done or failed state says the same. */
   finished?: boolean

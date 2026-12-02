@@ -16,6 +16,11 @@ to four bars.
   the session's first, then watched folders, then central (`session · +1` says one more is live).
 - A file is either a **spec** (`title`, `summary`, `state`, `bars`, …), rewritten as the work moves
   on, or a **watcher** (`{"command": [argv]}`) whose output is the spec, run every second while shown.
+- The summary is drawn muted beside the bold title. Each bar's passed part is green, or the colour
+  its `color` names: `blue`, `purple`, `orange`, `teal`, `pink`, `green` or `yellow` (no red: red
+  means failed). The failed part and ✗ stay red and ✓ green, so pink, close to that red, is best kept
+  for bars that seldom fail. In the terminal, blue, purple, teal and yellow are the terminal's own
+  colours and follow its theme. Stale and stopped runs draw every bar grey.
 - A run ends when its writer says so: `finished: true` or a done/failed state shows the result for
   about 10 seconds, then hides it; deleting the file hides it at once. Until then:
   - **live** while updated within its `idleBuffer` (seconds; 5 minutes when absent), or while its

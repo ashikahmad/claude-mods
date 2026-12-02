@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
-import type { Bar, Pin, RunStatus, Shown, SourceKind, Spec } from '../types'
+import type { Bar, BarColor, Pin, RunStatus, Shown, SourceKind, Spec } from '../types'
 
 // The band shows one spec at a time, from three kinds of folder:
 //
@@ -69,6 +69,23 @@ const DRAW_MS = 250
 // A read that landed mid-write is tried again this soon.
 const RETRY_MS = 300
 const MAX_BARS = 4
+
+// What a bar's `color` names: the drawn bar's fill, and the terminal's colour for its blocks.
+// The terminal takes its own named colours where it has one, so they follow its theme; it has
+// no orange or pink, so those are hex. Green, the default, is the theme's success colour.
+const BAR_COLORS: Record<BarColor, { fill: string; term: string }> = {
+  blue: { fill: '#0A84FF', term: 'blue' },
+  purple: { fill: '#BF5AF2', term: 'magenta' },
+  orange: { fill: '#FF9F0A', term: '#FF9F0A' },
+  teal: { fill: '#30B0C7', term: 'cyan' },
+  pink: { fill: '#FF5FA8', term: '#FF5FA8' },
+  green: { fill: '#34C759', term: 'success' },
+  yellow: { fill: '#FFCC00', term: 'yellow' },
+}
+const FAILED_FILL = '#FF453A'
+const FADED_FILL = '#8E8E93'
+// A name it does not know, in any case, is green.
+const colorOf = (bar: Bar) => BAR_COLORS[String(bar.color ?? '').trim().toLowerCase() as BarColor] ?? BAR_COLORS.green
 
 const shown = atom({ plugin: 'progress-band', key: 'shown' } as const, null)
 const hiddenKey = atom({ plugin: 'progress-band', key: 'hiddenKey' } as const, null)
@@ -632,11 +649,6 @@ export const register: Register = (on, opts) => {
     const ago = quiet < 60_000 ? `${Math.max(5, Math.floor(quiet / 1000))}s` : mins < 60 ? `${mins}m` : `${Math.floor(mins / 60)}h${mins % 60 ? ` ${mins % 60}m` : ''}`
     const why = current.status === 'stopped' ? 'stopped' : current.status === 'stale' ? `no update for ${ago}` : ''
     const bars = (spec.bars ?? []).slice(0, MAX_BARS)
-    const tone =
-      spec.state === 'failed' ? 'error'
-      : spec.state === 'done' ? 'success'
-      : spec.state === 'warning' ? 'warning'
-      : 'suggestion'
 
     const countOf = (bar: Bar) => bar.text ?? `${bar.done}/${bar.total}`
     const markOf = (bar: Bar) =>
@@ -646,9 +658,9 @@ export const register: Register = (on, opts) => {
     const fixed = Math.max(0, ...bars.map(b => b.label.length + countOf(b).length + markOf(b).length + 3))
     const cells = Math.max(6, Math.min(30, slot - fixed))
 
-    // Off the terminal: a thin bar of its own, drawn as SVG so the passed part (green),
-    // the failed part (red) and what is left (a dim track) keep their shares; a native
-    // progress bar has one fill and a label of its own.
+    // Off the terminal: a thin bar of its own, drawn as SVG so the passed part (the bar's
+    // colour), the failed part (red) and what is left (a dim track) keep their shares; a
+    // native progress bar has one fill and a label of its own. Faded: all grey, dimmed.
     const svgBar = (bar: Bar) => {
       const total = Math.max(bar.total, bar.done, 1)
       const done = Math.min(100, (bar.done / total) * 100)
@@ -659,9 +671,9 @@ export const register: Register = (on, opts) => {
       return `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="6">`
         + `<defs><clipPath id="bar"><rect width="100%" height="6" rx="3" ry="3"/></clipPath></defs>`
         + `<g clip-path="url(#bar)"${faded ? ' opacity="0.4"' : ''}>`
-        + `<rect width="100%" height="6" fill="#8E8E93" fill-opacity="0.25"/>`
-        + `<rect width="${passed.toFixed(2)}%" height="6" fill="#34C759"/>`
-        + `<rect x="${passed.toFixed(2)}%" width="${failed.toFixed(2)}%" height="6" fill="#FF453A"/>`
+        + `<rect width="100%" height="6" fill="${FADED_FILL}" fill-opacity="0.25"/>`
+        + `<rect width="${passed.toFixed(2)}%" height="6" fill="${faded ? FADED_FILL : colorOf(bar).fill}"/>`
+        + `<rect x="${passed.toFixed(2)}%" width="${failed.toFixed(2)}%" height="6" fill="${faded ? FADED_FILL : FAILED_FILL}"/>`
         + `</g></svg>`
     }
 
@@ -691,7 +703,7 @@ export const register: Register = (on, opts) => {
         <Box key={`bar-${i}`} flexDirection="row">
           <Text dimColor={faded || bar.state === 'pending'}>{bar.label} </Text>
           {/* Stale or stopped: the whole bar dim, no colour, so it reads as not moving. */}
-          {faded ? <Text dimColor>{'█'.repeat(passed + failed)}</Text> : <Text color="success">{'█'.repeat(passed)}</Text>}
+          {faded ? <Text dimColor>{'█'.repeat(passed + failed)}</Text> : <Text color={colorOf(bar).term}>{'█'.repeat(passed)}</Text>}
           {!faded && <Text color="error">{'█'.repeat(failed)}</Text>}
           <Text dimColor>{'░'.repeat(rest)}</Text>
           <Text dimColor={faded}> {countOf(bar)}</Text>
@@ -710,7 +722,8 @@ export const register: Register = (on, opts) => {
             <Text wrap="truncate-end">
               {spec.icon ? `${spec.icon} ` : ''}
               <Text bold={!faded} dimColor={faded}>{spec.title}</Text>
-              {spec.summary ? (faded ? <Text dimColor>{`  (${spec.summary})`}</Text> : <Text color={tone}>{`  (${spec.summary})`}</Text>) : ''}
+              {/* Muted and uncoloured: the bars carry the colour. */}
+              {spec.summary ? <Text dimColor>{`  (${spec.summary})`}</Text> : ''}
               {/* The one part of a faded run in colour: why it is faded. */}
               {why ? <Text color="warning">{`  · ${why}`}</Text> : ''}
             </Text>

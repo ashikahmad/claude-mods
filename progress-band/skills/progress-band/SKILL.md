@@ -43,8 +43,9 @@ S1 ██████████ 100/100 ✓   S2 █████████�
 ```
 
 - Only `title` is required. With no `bars`, only line 1 shows. The band draws at most 4 bars.
-- `state` sets the summary colour: `running`/`pending` blue, `done` green, `failed` red, `warning` amber.
+- The summary is drawn muted, in no colour; `state` `done` or `failed` ends the run (below).
 - `bars[].state`: `pending` (dim label), `running`, `done` (✓), `failed`. A bar with `failed > 0` shows ✗N and a red segment. `text` replaces the `done/total` count.
+- `bars[].color` colours a bar's passed part: `blue`, `purple`, `orange`, `teal`, `pink`, `green` or `yellow`; green when absent. Give colours when the bars are different things (platforms, stages, devices), the same colour for the same thing across runs, and none for bars of one kind (test shards). Red is not offered, and pink sits close to it, so keep pink for bars that seldom fail.
 - `updatedAt` is in ms since the epoch, the time of the last real change. Without it, the file's mtime is used; for a watcher, the time its output last changed. A watcher's parser may set it to its log's mtime, never the current time, or the band never goes idle.
 - `finished: true` (or `state` `done`/`failed`) ends the run: the band shows the result for about 10 s, then hides. Always end a run this way, or delete the file; that is the normal way the band goes away.
 - `pid` is the process doing the work (a test runner, a build script). While it runs, the run stays live however long it is quiet. If it exits without the run ending, the band says **stopped** for 2 min, then hides. Give it whenever one process of its own does the work; leave it out when you write the spec yourself between tool calls.

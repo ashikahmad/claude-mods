@@ -155,6 +155,9 @@ test('quiet past its idle buffer a run goes stale, then hides, on timers alone',
   const d = await $.ui.mount({ plugin: 'progress-band', surface: 'desktop', ...BAND })
   const svgs = ((await d.findAll({ type: 'Svg' })) as any[]).map(x => String(x.props?.source ?? ''))
   expect(svgs[0]).toContain('opacity="0.4"')
+  // Grey, whatever its colour: neither green nor red.
+  expect(svgs.join('')).not.toContain('#34C759')
+  expect(svgs.join('')).not.toContain('#FF453A')
   await d.unmount()
 
   // Past 5 + 25 minutes: hidden; then no timer at all.
@@ -251,6 +254,55 @@ test('off the terminal: no rule, and each bar keeps its passed and failed shares
   const term = await $.ui.mount({ plugin: 'progress-band', surface: 'terminal', ...BAND })
   expect(await term.find({ type: 'Text', text: /^─+$/ })).toBeDefined()
   await term.unmount()
+})
+
+test("a bar's color paints its passed part on both surfaces; failed stays red; an unknown name is green", async ($, on) => {
+  const spec: Spec = {
+    ...RUN,
+    bars: [
+      { label: 'iOS', done: 40, total: 66, failed: 2, color: 'blue' },
+      { label: 'Web', done: 30, total: 30, state: 'done', color: 'Teal' as any },
+      { label: 'Docs', done: 20, total: 50, color: 'red' as any },
+      { label: 'API', done: 10, total: 50 },
+    ],
+  }
+  files(on, { 'tests.json': spec })
+  await start($)
+  const d = await $.ui.mount({ plugin: 'progress-band', surface: 'desktop', ...BAND })
+  const svgs = ((await d.findAll({ type: 'Svg' })) as any[]).map(x => String(x.props?.source ?? ''))
+  expect(svgs[0]).toContain('fill="#0A84FF"')
+  expect(svgs[0]).toContain('fill="#FF453A"')
+  expect(svgs[1]).toContain('fill="#30B0C7"')
+  // Red is not a bar colour: it means failed.
+  expect(svgs[2]).toContain('fill="#34C759"')
+  expect(svgs[3]).toContain('fill="#34C759"')
+  // ✓ and ✗ keep their own colours.
+  expect((await d.find({ type: 'Text', text: /^✗2$/ }))?.props).toMatchObject({ color: 'error' })
+  expect((await d.find({ type: 'Text', text: /^✓$/ }))?.props).toMatchObject({ color: 'success' })
+  await d.unmount()
+
+  const t = await mount($)
+  const colours = ((await t.findAll({ type: 'Text', text: /^█+$/ })) as any[]).map(x => x.props?.color)
+  // iOS: its passed blocks, then its failed ones; then Web, Docs and API.
+  expect(colours).toEqual(['blue', 'error', 'cyan', 'success', 'success'])
+  await t.unmount()
+})
+
+test('the summary is drawn muted and uncoloured, whatever the state', async ($, on) => {
+  const specs: Record<string, Spec> = { 'tests.json': RUN }
+  files(on, specs)
+  await startWatched($)
+  for (const state of ['running', 'warning', 'done', 'failed'] as const) {
+    specs['tests.json'] = { ...RUN, state }
+    await changed($, 'tests.json')
+    for (const surface of ['terminal', 'desktop'] as const) {
+      const ui = await $.ui.mount({ plugin: 'progress-band', surface, ...BAND })
+      const props = (await ui.find({ type: 'Text', text: /^  \(1\/2 done · 70 passed · 1 failed\)$/ }))?.props
+      expect(props).toMatchObject({ dimColor: true })
+      expect(props?.color).toBeUndefined()
+      await ui.unmount()
+    }
+  }
 })
 
 test('a spec with an idleBuffer stays live that long after its last update', async ($, on) => {
