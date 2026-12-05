@@ -16,6 +16,12 @@ const PANE = {
   },
 } as const
 
+/** The muted summary under each group's title, in order. */
+const SUMMARY = /^(Empty|No match here|\d+\/\d+ done|\d+ of \d+ match|\d+ (skipped|half-done|done hidden))/
+async function summaries(ui: any): Promise<string[]> {
+  return ((await ui.findAll({ type: 'Text', text: SUMMARY })) as any[]).map(t => t.text)
+}
+
 /** A fake host: HOME, a session started in /src/app, and one file system. */
 function fakeHost(
   on: any,
@@ -56,6 +62,26 @@ function fakeHost(
       .filter(k => k.startsWith(`${e.path}/`) && !k.slice(e.path.length + 1).includes('/'))
       .map(k => ({ name: k.slice(e.path.length + 1), kind: 'file', size: 1, mtimeMs: 1, isLink: false })),
   }))
+  // The account's store, each key with a version, as sessions share it.
+  const store = new Map<string, { value: unknown; version: number }>()
+  const storeIs = { broken: false }
+  on('store.get', (_: any, e: any) => {
+    const held = store.get(e.key)
+    return e.isVersioned ? { value: held?.value, version: held?.version ?? 0 } : { value: held?.value }
+  })
+  on('store.set', (_: any, e: any) => {
+    if (storeIs.broken) throw new Error('store locked')
+    const version = store.get(e.key)?.version ?? 0
+    if (e.ifVersion !== undefined && e.ifVersion !== version) return { value: { isSet: false, version } }
+    store.set(e.key, { value: e.value, version: version + 1 })
+    return { value: { isSet: true, version: version + 1 } }
+  })
+  on('store.delete', (_: any, e: any) => {
+    const version = store.get(e.key)?.version ?? 0
+    if (e.ifVersion !== undefined && e.ifVersion !== version) return { value: { isDeleted: false, version } }
+    store.delete(e.key)
+    return { value: { isDeleted: true, version: 0 } }
+  })
   on('command.register', () => ({ value: { command: 'todo' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   // The pane is open unless a test closes it.
@@ -69,7 +95,7 @@ function fakeHost(
   on('classic.SessionStart', () => ({}))
   on('classic.FileChanged', () => ({}))
   on('classic.Stop', () => ({}))
-  return { ran, panes, counts }
+  return { ran, panes, counts, store, storeIs }
 }
 
 test('commands keep the markdown; the file is named for the start folder', async ($, on) => {
@@ -227,7 +253,9 @@ test('the pane shows each group with its done count', async ($, on) => {
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await ui.find({ type: 'Text', text: /^Alpha/ }))?.text).toBe('Alpha')
-  expect((await ui.find({ type: 'Text', text: /^\d+\/\d+$/ }))?.text).toBe('1/2')
+  // The count sits in the muted line under each title.
+  expect((await summaries(ui))[0]).toBe('1/2 done')
+  expect((await summaries(ui))[1]).toBe('0/1 done')
   expect((await ui.find({ type: 'Text', text: /B1/ }))?.text).toBe('3. B1')
   await ui.unmount()
 })
@@ -370,7 +398,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
     const ui = await $.ui.mount({ ...PANE, surface })
     await ui.press({ key: 'todo-hide' })
-    expect((await ui.find({ type: 'Text', text: /done hidden/ }))?.text).toBe('6 done hidden')
+    expect((await summaries(ui))[0]).toBe('6/7 done · 6 done hidden')
     expect(await ui.find({ type: 'Text', text: /d1/ })).toBeFalsy()
     await ui.press({ key: 'todo-hide' })
     expect(await ui.find({ type: 'Text', text: /done hidden/ })).toBeFalsy()
@@ -632,7 +660,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await ui.find({ type: 'Text', text: /^Filter:$/ })).toBeTruthy()
     // Each tag's ✕ says a tap removes it; no hint line beside.
     expect(await ui.find({ type: 'Text', text: /remove it from the filter/ })).toBeFalsy()
-    expect((await ui.findAll({ type: 'Text', text: /^No match here$/ })).length).toBe(2)
+    expect((await summaries(ui))[0]).toBe('No match here · 1 item')
+    expect((await summaries(ui))[1]).toBe('Empty')
     expect(await ui.find({ key: 'todo-sort' })).toBeFalsy()
     // Two tags: an item must have both.
     await ui.press({ key: 'todo-tag-0-bug' })
@@ -1043,5 +1072,108 @@ test('/todo append means the item the pane showed, when the file changed since',
   files.set(PATH, '- [ ] Zero\n- [ ] One\n- [ ] Two\n')
   await $.command.run({ command: 'todo', args: 'append 2 #ux' })
   expect(files.get(PATH)).toBe('- [ ] Zero\n- [ ] One\n- [ ] Two #ux\n')
+  await ui.unmount()
+})
+
+const GROUPS = '## Mixed\n- [x] apple\n- [x] apricot\n- [/] banana\n- [-] avocado\n- [ ] cherry\n\n## Nothing yet\n\n## Skipped\n- [-] almond\n'
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface}: under each title a muted summary: the done count, the other states, or why nothing shows`, async ($, on) => {
+    fakeHost(on, new Map([[PATH, GROUPS]]))
+    await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    // Skipped items are out of the count, as before; no x/y beside the title any more.
+    expect((await summaries(ui))[0]).toBe('2/4 done · 1 half-done · 1 skipped')
+    expect((await summaries(ui))[1]).toBe('Empty')
+    expect((await summaries(ui))[2]).toBe('1 skipped')
+    expect(await ui.find({ type: 'Text', text: /^\d+\/\d+$/ })).toBeFalsy()
+
+    // Searching: how many of the group match, the matches' states in brackets.
+    await ui.press({ key: 'todo-search-open' })
+    await ui.input({ key: 'todo-search-0', text: 'ap', kind: 'change' })
+    expect((await summaries(ui))[0]).toBe('2 of 5 match (2 done)')
+    expect((await summaries(ui))[2]).toBe('No match here · 1 item')
+    await ui.input({ key: 'todo-search-0', text: 'a', kind: 'change' })
+    expect((await summaries(ui))[0]).toBe('4 of 5 match (2 done · 1 half-done · 1 skipped)')
+    await ui.input({ key: 'todo-search-0', text: 'cherry', kind: 'change' })
+    expect((await summaries(ui))[0]).toBe('1 of 5 match')
+    await ui.unmount()
+  })
+
+  test(`${surface}: ▽ folds a group to its title and summary, and it stays folded in the next session`, async ($, on) => {
+    const files = new Map([[PATH, GROUPS]])
+    const { store } = fakeHost(on, files)
+    // What a /clear leaves: the folds back at their start, until the plugin writes them again.
+    let isCleared = false
+    on('state.get', async (_: any, e: any, next: any) => {
+      const held = await next(e)
+      return isCleared && e.key === 'collapsed' ? { ...held, value: { ...held.value, value: null } } : held
+    })
+    on('state.set', (_: any, e: any, next: any) => {
+      if (e.key === 'collapsed') isCleared = false
+      return next(e)
+    })
+    await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect((await ui.find({ key: 'todo-fold-0' }))?.text).toBe('▽ ')
+    expect(await ui.find({ type: 'Text', text: /cherry/ })).toBeTruthy()
+
+    await ui.press({ key: 'todo-fold-0' })
+    expect((await ui.find({ key: 'todo-fold-0' }))?.text).toBe('▷ ')
+    expect(await ui.find({ type: 'Text', text: /cherry/ })).toBeFalsy()
+    expect((await summaries(ui))[0]).toBe('2/4 done · 1 half-done · 1 skipped')
+    // Kept per list file; the file itself doesn't change.
+    expect(store.get(`collapsed ${PATH}`)?.value).toEqual(['Mixed'])
+    expect(files.get(PATH)).toBe(GROUPS)
+
+    // A /clear empties the session's state: the fold is read back from the store.
+    isCleared = true
+    await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
+    expect(isCleared).toBe(false)
+    expect(await ui.find({ type: 'Text', text: /cherry/ })).toBeFalsy()
+
+    // Searching and sorting open it while on, with a still triangle in place of the button.
+    await ui.press({ key: 'todo-search-open' })
+    await ui.input({ key: 'todo-search-0', text: 'cherry', kind: 'change' })
+    expect(await ui.find({ type: 'Text', text: /cherry/ })).toBeTruthy()
+    expect(await ui.find({ key: 'todo-fold-0' })).toBeFalsy()
+    await ui.input({ key: 'todo-search-0', text: '', kind: 'change' })
+    expect(await ui.find({ type: 'Text', text: /cherry/ })).toBeFalsy()
+    await ui.press({ key: 'todo-sort' })
+    expect(await ui.find({ type: 'Text', text: /cherry/ })).toBeTruthy()
+    await ui.press({ key: 'todo-sort' })
+    expect(await ui.find({ type: 'Text', text: /cherry/ })).toBeFalsy()
+
+    // Opened again, the key goes.
+    await ui.press({ key: 'todo-fold-0' })
+    expect(await ui.find({ type: 'Text', text: /cherry/ })).toBeTruthy()
+    expect(store.has(`collapsed ${PATH}`)).toBe(false)
+    await ui.unmount()
+  })
+}
+
+test('folds are kept per list; a group gone from the list leaves the store at the next press', async ($, on) => {
+  const files = new Map([[PATH, GROUPS]])
+  const { store } = fakeHost(on, files)
+  store.set('collapsed /home/me/ClaudeToDos/-other.md', { value: ['Mixed'], version: 1 })
+  store.set(`collapsed ${PATH}`, { value: ['Gone', 'Skipped'], version: 4 })
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  // Another list's fold doesn't reach this one; this one's does.
+  expect(await ui.find({ type: 'Text', text: /cherry/ })).toBeTruthy()
+  expect((await ui.find({ key: 'todo-fold-2' }))?.text).toBe('▷ ')
+  await ui.press({ key: 'todo-fold-1' })
+  expect(store.get(`collapsed ${PATH}`)?.value).toEqual(['Skipped', 'Nothing yet'])
+  expect(store.get('collapsed /home/me/ClaudeToDos/-other.md')?.value).toEqual(['Mixed'])
+  await ui.unmount()
+})
+
+test('a store that can\u2019t be written still folds the group for the session', async ($, on) => {
+  const { storeIs } = fakeHost(on, new Map([[PATH, GROUPS]]))
+  storeIs.broken = true
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'todo-fold-0' })
+  expect(await ui.find({ type: 'Text', text: /cherry/ })).toBeFalsy()
   await ui.unmount()
 })

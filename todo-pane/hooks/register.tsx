@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { ClearScope, TodoItem, TodoState, TodoView } from '../types'
+import type { ClearScope, Collapsed, TodoItem, TodoState, TodoView } from '../types'
 
 // A TODO list per folder, kept as markdown outside it:
 // <listsFolder>/<the session's start folder, each character but a letter or digit as "-">.md
@@ -42,6 +42,11 @@ const search = atom({ plugin: 'todo-pane', key: 'search' } as const, '')
 const isSearchOpen = atom({ plugin: 'todo-pane', key: 'isSearchOpen' } as const, false)
 /** The tags the list is filtered by, lower case; an item shows when it has all of them. */
 const filter = atom({ plugin: 'todo-pane', key: 'filter' } as const, [] as string[])
+/**
+ * The groups folded away in the shown list. `$.store` keeps them per list file, so a group stays
+ * folded across sessions; null until the list's are loaded. The file doesn't change.
+ */
+const collapsed = atom({ plugin: 'todo-pane', key: 'collapsed' } as const, null as Collapsed | null)
 /** How many done items "Keep Last" keeps. */
 const KEEP = 5
 /**
@@ -327,11 +332,58 @@ async function refresh($: EngineInterface, force = false): Promise<void> {
       items: doc?.items ?? [],
       oldLists: old.length > 0 ? old : undefined,
     }))
+    // A /clear or a reload may have emptied the session's copy: load the list's folds again.
+    if ((await read($, collapsed))?.path !== place.path) await loadCollapsed($, place.path)
     // Only once it is shown: a failed read is tried again next time.
     lastPath = place.path
     lastMtime = mtime
   } catch (error) {
     await update($, view, old => ({ ...old, error: String(error) }))
+  }
+}
+
+/** The store key for a list's folded groups: one key per list file. */
+const collapsedKey = (path: string) => `collapsed ${path}`
+
+const strings = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
+
+/** Loads a list's folded groups from the store; none when it can't be read. */
+async function loadCollapsed($: EngineInterface, path: string) {
+  let groups: string[] = []
+  try {
+    groups = strings(await $.store.get(collapsedKey(path)))
+  } catch {
+    // Unfolded is a safe default.
+  }
+  await update($, collapsed, () => ({ path, groups }))
+}
+
+/**
+ * Folds a group away or opens it: the pane at once, then the store, so it lasts. The store is
+ * written against what it holds now, so two sessions folding different groups both land; names
+ * of groups the list no longer has are dropped.
+ */
+async function setCollapsed($: EngineInterface, path: string, group: string, isFolded: boolean) {
+  await update($, collapsed, was => {
+    const groups = (was?.path === path ? was.groups : []).filter(g => g !== group)
+    return { path, groups: isFolded ? [...groups, group] : groups }
+  })
+  const live = (await read($, view)).groups
+  const key = collapsedKey(path)
+  try {
+    for (let tries = 0; tries < 3; tries++) {
+      const held = await $.store.get(key, { isVersioned: true })
+      const kept = strings(held.value).filter(g => g !== group && live.includes(g))
+      const groups = isFolded ? [...kept, group] : kept
+      const done =
+        groups.length > 0
+          ? (await $.store.set(key, groups, { ifVersion: held.version })).isSet
+          : held.version === 0 || (await $.store.delete(key, { ifVersion: held.version })).isDeleted
+      if (done) return
+    }
+  } catch {
+    // The pane shows it folded this session; the store is tried again at the next press.
   }
 }
 
@@ -850,6 +902,34 @@ export const register: Register = (on, options) => {
     const asking = await read($, clearing)
     const doneIn = (group: string | undefined) =>
       current.items.filter(item => isClosed(item.state) && (group === undefined || item.group === group)).length
+    const foldedNow = await read($, collapsed)
+    const folded = new Set(foldedNow?.path === current.path ? foldedNow.groups : [])
+    const fold = (group: string, isFolded: boolean) => async () => {
+      if (current.path) await setCollapsed($, current.path, group, isFolded)
+    }
+    /**
+     * A group's summary, under its title. Searching, how many of its items match, then the matches'
+     * statuses in brackets; else the done count of those not skipped, then the other statuses.
+     */
+    const subtitle = (rows: Row[], shown: Row[], hidden: number) => {
+      if (rows.length === 0) return 'Empty'
+      const items = (n: number) => `${n} ${n === 1 ? 'item' : 'items'}`
+      if (shown.length === 0) return `No match here · ${items(rows.length)}`
+      const count = (state: TodoState) => shown.filter(row => row.item.state === state).length
+      const done = count('x')
+      const statuses = [
+        ...(isFiltering && done > 0 ? [`${done} done`] : []),
+        ...(count('/') > 0 ? [`${count('/')} half-done`] : []),
+        ...(count('-') > 0 ? [`${count('-')} skipped`] : []),
+        ...(hidden > 0 ? [`${hidden} done hidden`] : []),
+      ]
+      if (isFiltering) {
+        const match = `${shown.length} of ${rows.length} match`
+        return statuses.length > 0 ? `${match} (${statuses.join(' · ')})` : match
+      }
+      const counted = shown.length - count('-')
+      return [...(counted > 0 ? [`${done}/${counted} done`] : []), ...statuses].join(' · ')
+    }
     const ask = (scope: ClearScope) => async () => {
       await update($, clearing, () => scope)
     }
@@ -1225,58 +1305,69 @@ export const register: Register = (on, options) => {
         {sections(current).map((section, at) => {
           // A hover scope is 1 to 64 characters, so it names the group by its place, not its name:
           // a long heading would otherwise make the desktop refuse the whole pane.
-          const headScope = `todo-head-${section.title === undefined ? 'loose' : current.groups.indexOf(section.title)}`
+          const place = section.title === undefined ? 'loose' : String(current.groups.indexOf(section.title))
+          const headScope = `todo-head-${place}`
           const shown = section.rows.filter(row => shows(row.item))
           // Above the first heading there is no title to say "No match here" under.
           if (isFiltering && section.title === undefined && shown.length === 0) return undefined
           const visible = shown.filter(row => !(hiding && !sorting && isClosed(row.item.state)))
           const hidden = shown.length - visible.length
+          // Search and sorting open every group while on: a match or a move is never out of sight.
+          const canFold = section.title !== undefined && !isFiltering && !sorting
+          const isFolded = canFold && folded.has(section.title!)
           return (
             // A line above each group in the terminal. On the desktop the pane's own gap spaces its parts,
             // so the first group takes nothing more and each later one a step, to part it from the one above.
             <Box key={`todo-group-${section.title ?? ''}`} flexDirection="column" marginTop={isTerminal ? 1 : at > 0 ? 'sm' : 0}>
               {section.title !== undefined && (
-                // A little air under the title where the surface has sub-line spacing.
+                // A little air under the subtitle where the surface has sub-line spacing.
                 <Box
                   flexDirection="row"
                   justifyContent="space-between"
-                  marginBottom={isTerminal ? 0 : 'xs'}
+                  alignItems="flex-start"
+                  marginBottom={isFolded || isTerminal ? 0 : 'xs'}
                   hover={canHover ? { scope: headScope } : undefined}
                 >
-                  {/* The terminal draws no sizes: the name stands out by colour, the count stays quiet. */}
-                  <Text weight="semibold" bold={isTerminal} color={isTerminal ? undefined : 'subtle'}>
-                    {section.title}
-                  </Text>
-                  <Box flexDirection="row" gap="sm" flexShrink={0}>
-                    {canHover && !sorting && !isFiltering && doneIn(section.title) > 0 && (
-                      <Box display="none" hover={{ scope: headScope, display: 'flex' }}>
-                        <Button key={`todo-clear-group-${section.title}`} plain onPress={ask({ group: section.title })}>
-                          <Text size="caption" color="claude">✕ Clear Done</Text>
+                  <Box flexDirection="row" alignItems="flex-start" flexShrink={1} minWidth={0}>
+                    {/* The triangle alone is the button: beside a wrapped title it keeps its place.
+                        Pulled back on the desktop, so it lines up with the boxes below. */}
+                    <Box flexShrink={0} marginLeft={isTerminal ? 0 : DESKTOP_BUTTON_INSET}>
+                      {canFold ? (
+                        <Button key={`todo-fold-${place}`} plain dimColor onPress={fold(section.title!, !isFolded)}>
+                          {/* A space after: the gap from the title, and more to press in the terminal. */}
+                          <Text>{`${triangle(!isFolded)} `}</Text>
                         </Button>
-                      </Box>
-                    )}
-                    <Text size="caption" dimColor tabular>
-                      {`${shown.filter(row => row.item.state === 'x').length}/${shown.filter(row => row.item.state !== '-').length}`}
-                    </Text>
+                      ) : (
+                        // Held open: the same triangle, still, so the title doesn't move.
+                        <Text dimColor>{`${triangle(true)} `}</Text>
+                      )}
+                    </Box>
+                    <Box flexDirection="column" flexShrink={1} minWidth={0}>
+                      {/* The terminal draws no sizes: the name stands out by colour, the summary stays quiet. */}
+                      <Text weight="semibold" bold={isTerminal} color={isTerminal ? undefined : 'subtle'}>
+                        {section.title}
+                      </Text>
+                      <Text key={`todo-sub-${place}`} size="caption" dimColor tabular wrap="truncate-end">
+                        {subtitle(section.rows, shown, hidden)}
+                      </Text>
+                    </Box>
                   </Box>
+                  {canHover && !sorting && !isFiltering && doneIn(section.title) > 0 && (
+                    <Box flexShrink={0} display="none" hover={{ scope: headScope, display: 'flex' }}>
+                      <Button key={`todo-clear-group-${section.title}`} plain onPress={ask({ group: section.title })}>
+                        <Text size="caption" color="claude">✕ Clear Done</Text>
+                      </Button>
+                    </Box>
+                  )}
                 </Box>
               )}
-              {section.rows.length === 0 && (
-                <Text size="caption" dimColor italic>
-                  {isFiltering ? 'No match here' : 'Empty'}
-                </Text>
-              )}
-              {section.rows.length > 0 && shown.length === 0 && (
-                <Text size="caption" dimColor italic>
-                  No match here
-                </Text>
-              )}
-              {hidden > 0 && (
+              {section.title === undefined && hidden > 0 && (
                 <Text size="caption" dimColor italic>
                   {`${hidden} done hidden`}
                 </Text>
               )}
-              {visible.map(({ item, i }, n) => {
+              {!isFolded &&
+                visible.map(({ item, i }, n) => {
                 const isDone = isClosed(item.state)
                 const isSkipped = item.state === '-'
                 // The current item is shown in the NOW card; here it only keeps its place.

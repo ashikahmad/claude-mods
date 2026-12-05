@@ -25,11 +25,14 @@ export type TodoView = {
   error?: string
 }
 
+/** The groups folded away in a list, as `$.store` keeps them for its file. */
+export type Collapsed = { path: string; groups: string[] }
+
 /** What Clear Done asks about: the whole list, or one group. */
 export type ClearScope = { group?: string }
 
 declare module 'claude-code' {
   interface PluginState {
-    'todo-pane': { view: Shaped<TodoView>; isSorting: boolean; hideDone: boolean; clearing: ClearScope | null; expanded: string[]; search: string; isSearchOpen: boolean; filter: string[] }
+    'todo-pane': { view: Shaped<TodoView>; isSorting: boolean; hideDone: boolean; clearing: ClearScope | null; expanded: string[]; search: string; isSearchOpen: boolean; filter: string[]; collapsed: Collapsed | null }
   }
 }

@@ -21,6 +21,11 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
 ```
 
 - Order is priority. `## Name` headings group the items under them. Lines indented under an item are its notes.
+- Each group's title has a muted line under it that sums the group up: `3/8 done · 1 half-done · 1 skipped`
+  (skipped items are out of the count), and `n done hidden` while Hide Done is on, or **Empty**.
+- ▽ before a group's title folds the group to its title and that line (▷ opens it again). Folds are
+  kept per list, across sessions, in the mod's own store; the file doesn't change. Searching, filtering
+  and sorting open every group while on.
 - `#tag` anywhere in an item's title or notes tags it (`#123` and text in backticks don't). Tags stay in the
   text as written, uncoloured, and show as buttons on a line under the title: outlined in blue in the
   desktop app, blue `#tag` in the terminal. In the pane, blue means a tag.
@@ -31,8 +36,8 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
   (tags included), in any case. Pressing a tag filters the list by it, and shows the field with a filter
   row under it; more tags narrow it further. Each tag in the filter row ends in ✕: tap it to remove that tag. ✕ beside the field clears the typed
   text. While the field shows, ⌕ Search stays, selected; pressing it again closes the field and ends the
-  search and the filter with it. Groups with nothing to show say "No match here", and each group's count
-  follows what is shown. Item numbers stay the file's, so `/todo done 7` means the same item filtered or
+  search and the filter with it. Each group's line says how many of its items match, with the matches'
+  states in brackets (`3 of 8 match (1 done · 1 half-done)`), or `No match here · 8 items`. Item numbers stay the file's, so `/todo done 7` means the same item filtered or
   not. Sorting is off while searching or filtering, and the NOW card always shows. Adding an item the
   search or filter would hide clears them, so the new item shows.
 - Click an item's box to tick it done (or back to to do). `/todo skip <n>` (or ⏭ Skip on hover in the
@@ -91,6 +96,7 @@ as plain text.
 
 - It runs on your machine, inside Claude Code, and sends nothing anywhere.
 - It reads and writes only its lists in the lists folder, and reads 0.7's old lists to offer moving them.
+- It keeps which groups are folded in its own store in your Claude config folder.
 - It runs `mkdir -p` for the lists folder, `mv` to move an old list, `open` for ↗ Open File, and
   `printenv HOME` to find your home folder.
 
