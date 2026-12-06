@@ -1462,3 +1462,25 @@ test('desktop: ✎ Edit on hover puts the item in the prompt box, giving it an i
   expect(box.fills).toEqual(['/todo edit 1 One\nwhy'])
   await ui.unmount()
 })
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface}: ⓘ Help shows each state and the commands, as /todo help does; the footer points to it`, async ($, on) => {
+    fakeHost(on, new Map([[PATH, '- [ ] One\n']]))
+    await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ type: 'Text', text: /Click a box|\/todo x 12/ })).toBeTruthy()
+    expect((await ui.find({ type: 'Text', text: / · ⓘ Help$/ }))?.text).toBe(
+      surface === 'desktop' ? 'Click a box to tick it · hover a row for more · ⓘ Help' : '/todo x 12 · ? / * - o · ⓘ Help',
+    )
+    expect(await ui.find({ type: 'Text', text: /^❓/ })).toBeFalsy()
+    await ui.press({ key: 'todo-help' })
+    expect((await ui.find({ type: 'Text', text: /^❓/ }))?.text).toBe('❓  [?]  question: needs a review, or has a question or a doubt · /todo ? <id> or /todo ask <id>')
+    expect(await ui.find({ type: 'Text', text: /^\/todo renumber/ })).toBeTruthy()
+    const printed = await $.command.run({ command: 'todo', args: 'help' })
+    expect(printed.text).toContain('⬜  [ ]  to do · /todo o <id> or /todo reset <id>')
+    expect(printed.text).toContain('/todo edit <id>')
+    await ui.press({ key: 'todo-help' })
+    expect(await ui.find({ type: 'Text', text: /^❓/ })).toBeFalsy()
+    await ui.unmount()
+  })
+}

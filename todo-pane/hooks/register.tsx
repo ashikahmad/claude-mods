@@ -40,6 +40,8 @@ const expanded = atom({ plugin: 'todo-pane', key: 'expanded' } as const, [] as s
 const search = atom({ plugin: 'todo-pane', key: 'search' } as const, '')
 /** Whether ⌕ Search opened the field. A search or filter in place shows it too. */
 const isSearchOpen = atom({ plugin: 'todo-pane', key: 'isSearchOpen' } as const, false)
+/** Whether ⓘ Help opened its section. */
+const isHelpOpen = atom({ plugin: 'todo-pane', key: 'isHelpOpen' } as const, false)
 /** The tags the list is filtered by, lower case; an item shows when it has all of them. */
 const filter = atom({ plugin: 'todo-pane', key: 'filter' } as const, [] as string[])
 /**
@@ -765,6 +767,21 @@ async function fillEdit($: EngineInterface, id: number): Promise<string> {
   return `todo ${id} is in the prompt box: change it and send it.`
 }
 
+/** What ⓘ Help shows and /todo help prints: each state, how items are named, the commands. */
+const HELP = [
+  'States: the box, as written in the file, and the command that sets it.',
+  ...STATE_ORDER.map(state => {
+    const word = { ' ': 'reset', '*': 'start', '/': 'half', '?': 'ask', x: 'done', '-': 'skip' }[state]
+    const what = { ' ': 'to do', '*': 'current, one at a time', '/': 'half-done', '?': 'question: needs a review, or has a question or a doubt', x: 'done', '-': 'skipped: won’t do' }[state]
+    return `${GLYPH[state]}  [${state}]  ${what} · /todo ${stateValue(state)} <id> or /todo ${word} <id>`
+  }),
+  'Items are named by their id, the muted number before the title: todo 12, or ^12 in a command. It stays the same as items move.',
+  'Notes are markdown. A checkbox in a note is changed with /todo edit <id>.',
+  '',
+  'Commands:',
+  USAGE,
+]
+
 /** How a toast or a reply names an item: by its id, its title quoted. */
 const named = (item: TodoItem) => `todo ${item.id ?? '·'} “${item.text}”`
 
@@ -1023,6 +1040,8 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
     }
     case 'path':
       return (await locate($)).path
+    case 'help':
+      return HELP.join('\n')
     default:
       return USAGE
   }
@@ -1366,6 +1385,21 @@ export const register: Register = (on, options) => {
      * ⌕ Search, a toggle. Selected while the field shows: full strength, not dimmed, and on the desktop
      * (which draws the label itself, uncoloured) a thin border, as a tag's, in the text colour.
      */
+    const showsHelp = await read($, isHelpOpen)
+    /** ⓘ Help, a toggle drawn as ⌕ Search is: selected while its section shows. */
+    const helpToggle = () => {
+      const button = (
+        <Button key="todo-help" plain dimColor={!showsHelp} onPress={async () => void (await update($, isHelpOpen, was => !was))}>
+          <Text bold={isTerminal && showsHelp}>ⓘ Help</Text>
+        </Button>
+      )
+      if (isTerminal || !showsHelp) return button
+      return (
+        <Box key="todo-help-chip" borderStyle="single" paddingX={0} paddingY={0} flexShrink={0}>
+          {button}
+        </Box>
+      )
+    }
     const searchToggle = () => {
       const button = (
         <Button
@@ -1513,6 +1547,7 @@ export const register: Register = (on, options) => {
             <Box flexDirection="row" gap="sm" flexShrink={0}>
               {/* Opens the search field just below, and stays selected while it shows; a press again closes it. */}
               {total > 0 && searchToggle()}
+              {helpToggle()}
               <Button key="todo-open" plain dimColor onPress={async () => void (await runCommand($, 'open'))}>
                 ↗ Open File
               </Button>
@@ -1520,6 +1555,16 @@ export const register: Register = (on, options) => {
           )}
         </Box>
         {current.error && <Text color="error">{current.error}</Text>}
+        {/* Help, under the header's ⓘ Help: the same text /todo help prints. */}
+        {showsHelp && (
+          <Box key="todo-help-block" flexDirection="column" borderStyle="round" borderDimColor paddingX={1}>
+            {HELP.join('\n').split('\n').map((line, n) => (
+              <Text key={`todo-help-${n}`} size="caption" dimColor={line !== '' && !/^(States|Commands)/.test(line)} wrap="wrap">
+                {line === '' ? ' ' : line}
+              </Text>
+            ))}
+          </Box>
+        )}
         {/* Search and the tag filter: one block, under the header's ⌕ Search. */}
         {total > 0 && showsSearch && (
           // A blank line after it in the terminal sets it apart from the NOW card or the progress bar.
@@ -1844,8 +1889,8 @@ export const register: Register = (on, options) => {
           {sorting
             ? '▲ ▼ move a task; at a group’s edge it moves into the next group'
             : canHover
-            ? 'Click a box to tick it · hover a row to start it · /todo help'
-            : 'Click a box to tick it · /todo start <n> · /todo help'}
+            ? 'Click a box to tick it · hover a row for more · ⓘ Help'
+            : '/todo x 12 · ? / * - o · ⓘ Help'}
         </Text>
       </Box>
     )
