@@ -106,6 +106,12 @@ function progressSvg(fraction: number): string {
 const GLYPH: Record<TodoState, string> = { ' ': '⬜', '*': '▶️', '/': '⏸️', '?': '❓', x: '✅', '-': '⏭️' }
 /** Each state's name, as toasts and help say it. */
 const STATE_NAME: Record<TodoState, string> = { ' ': 'To do', '*': 'Current', '/': 'Half-done', '?': 'Question', x: 'Done', '-': 'Skipped' }
+/** The desktop picker's options, in the order a list runs: each state's glyph and name. */
+const STATE_ORDER: TodoState[] = [' ', '*', '/', '?', 'x', '-']
+/** A state as a picker value: `o` for to do, as its command is, the others their own character. */
+const stateValue = (state: TodoState) => (state === ' ' ? 'o' : state)
+const stateOf = (value: string): TodoState => (value === 'o' ? ' ' : (value as TodoState))
+const STATE_OPTIONS = STATE_ORDER.map(state => ({ value: stateValue(state), label: `${GLYPH[state]} ${STATE_NAME[state]}` }))
 /** Done or skipped: nothing left to do. Hide and Clear treat both alike. */
 const isClosed = (state: TodoState) => state === 'x' || state === '-'
 
@@ -1186,7 +1192,7 @@ export const register: Register = (on, options) => {
     if (e.props.isFocused && !wasFocused) $.clock.after(0, () => void refresh($))
     wasFocused = e.props.isFocused === true
     const elements = $.ui.resolve(e)
-    const { Box, Text, Button, Input, Progress, Markdown } = elements
+    const { Box, Text, Button, Input, Progress, Markdown, Select } = elements
     // The terminal's table lists Svg too, but draws none there.
     const Svg = e.surface !== 'terminal' && 'Svg' in elements ? elements.Svg : undefined
     const isTerminal = e.surface === 'terminal'
@@ -1796,20 +1802,13 @@ export const register: Register = (on, options) => {
                             {'✎ Edit  '}
                           </Text>
                         </Button>
-                        {!isDone && !isNow && (
-                          <Button key={`todo-skip-${key}`} plain onPress={set(i, () => '-')}>
-                            <Text size="caption" dimColor>
-                              {'⏭ Skip  '}
-                            </Text>
-                          </Button>
-                        )}
-                        {!isDone && !isNow && (
-                          <Button key={`todo-start-${key}`} plain onPress={set(i, () => '*')}>
-                            <Text size="caption" color="claude">
-                              ▶ Start
-                            </Text>
-                          </Button>
-                        )}
+                        {/* Every state in one place, the current one selected; * makes the old current one half-done. */}
+                        <Select
+                          key={`todo-state-${key}`}
+                          options={STATE_OPTIONS}
+                          value={stateValue(item.state)}
+                          onSelect={(value: string) => set(i, () => stateOf(value))()}
+                        />
                       </Box>
                     )}
                   </Box>
