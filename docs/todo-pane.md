@@ -100,14 +100,15 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
 - Claude is told where the list is, reads it when asked about progress, edits it when asked, and keeps it
   current while it works on items from it. It is told to write ` ^N` on items it adds, keep ids when it
   edits, and name items as todo 12 (never #12, which spells a tag).
-- The pane has a field to add an item (start it with `@group` to pick a group; the last group otherwise)
+- The pane has a field to add an item (start it with `@group`, `<4` or `>4` to say where, as `/todo add` does; the last group otherwise)
   and a progress bar. In the terminal the field is labelled Add and the search field is framed, as an empty field there
   is dim text alone. **↗ Open File** opens the list in the app that opens `.md` files.
 - In the Claude desktop app, minimize the pane to a widget: it shows the current item, the next one
   and the progress at a glance.
 
-Commands: `/todo` (open the pane), `/todo add [@group] <text> [^n]` (`add!` or `@group!` for the top; the
-last group by default; `^n` picks a free id up to the next one), `/todo group <name>`,
+Commands: `/todo` (open the pane), `/todo add [<id|>id|@group] <text> [^n]` (where it goes, as `mv` says it:
+`<4` just before todo 4, `>4` just after it, taking its group; `@group` the group's end, `@group!` its top; the
+end of the last group by default; `^n` picks a free id up to the next one), `/todo group <name>`,
 `/todo start|half|ask|done|skip|reset <id> [<id>…]` (or `* / ? x - o`), `/todo mv <id> <id|>id|@group`
 (`<4` just before todo 4, `>4` just after it, taking its group; `@group` the group's end, `@group!` or `mv!`
 its top), `/todo edit <id>`, `/todo note <id> <text>` (add a line to its description, after its last one),
@@ -122,6 +123,7 @@ description, in any case), so `/todo note 3 #ux` tags todo 3 without touching it
   each item its place number as its id, so nothing moves at first.
 - `/todo mv 3 4` is refused: write `/todo mv 3 <4` (just before todo 4) or `>4` (just after it).
 - `/todo append` is gone: `/todo edit <id>` changes any part of an item.
+- `/todo add!` is gone: write `/todo add @group! <text>`, or `<4` / `>4` to put it next to todo 4.
 - ▶ Start and ⏭ Skip on hover are one state picker in the desktop app.
 
 ## Settings

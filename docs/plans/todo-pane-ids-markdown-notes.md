@@ -30,7 +30,7 @@ what was decided and what changed on the way; [docs/todo-pane.md](../todo-pane.m
 | Duplicates | The id stays with the item the pane last showed under it (same title), else the first; the copy gets the next id, with a toast. |
 | Migration | The first fill numbers every item in file order, so 0.10's numbers become the ids. |
 | Renumbering | `/todo renumber` warns; `/todo renumber yes` gives 1, 2, 3… in file order and resets the counter and its store copy. Clearing never resets anything. |
-| Commands | Ids, as `12` or `^12`; an unknown id fails, never falls back to a place. `add … ^n`: allowed up to the next id when free. `mv <id> <id\|>id\|@group\|@group!`, `!` on the command or the target. A bare `mv 3 4` is refused with a hint: a breaking change. |
+| Commands | Ids, as `12` or `^12`; an unknown id fails, never falls back to a place. `add [<id\|>id\|@group\|@group!] … ^n`: placed as `mv` places, `^n` allowed up to the next id when free; `add!` is refused with a hint. `mv <id> <id\|>id\|@group\|@group!`, `!` on the command or the target. A bare `mv 3 4` is refused with a hint: a breaking change. |
 | State shorthands | `x / * ? - o` work as commands, with the words (`ask` new). Several ids at once; `*` takes one. |
 | Pressed item | By id; button keys use ids (`todo-12`, `n3` while an item has none). |
 | Editing | `/todo edit 12` fills an empty prompt box with the item (notes dedented); sending it back replaces the title and notes, re-indented with two spaces. A trailing `^n` on the title is refused. No line break: all title, notes removed. The reply sums up the change. ✎ Edit on desktop hover. |
@@ -47,6 +47,8 @@ what was decided and what changed on the way; [docs/todo-pane.md](../todo-pane.m
 - The renumber confirm is a second command, `/todo renumber yes`: it works in the terminal, where the
   pane may not be in view.
 - Images in notes are rewritten as links before drawing, so how `Markdown` draws an image never came up.
+- `add` takes the same places as `mv` (`<4`, `>4`, `@group[!]`), so one way of saying where works for both;
+  `add!` went, as `@group!` says the same with the group named. The pane field takes them too.
 
 ## Not yet checked in a live session
 

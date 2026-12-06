@@ -736,7 +736,7 @@ const TICK: Record<TodoState, TodoState> = { ' ': 'x', '*': 'x', '/': 'x', '?': 
 
 const USAGE = [
   '/todo                     open the pane',
-  '/todo add [@group] <text> [^n]  add at the end of a group, the last one by default; add! or @group! on top',
+  '/todo add [<id|>id|@group] <text> [^n]  add just before or after an item, or at the end of a group (@group! its top); the last group by default',
   '/todo group <name>        add a group',
   '/todo start <id>          make it current (the current one becomes half-done); also /todo * <id>',
   '/todo half|ask|done|skip|reset <id> [<id>…]  set the state of one or more; also / ? x - o',
@@ -797,7 +797,7 @@ const groupIn = (word: string | undefined) =>
 
 async function runCommand($: EngineInterface, args: string): Promise<string> {
   const [said0 = '', ...rest] = args.trim().split(/\s+/).filter(Boolean)
-  // `add!` and `mv!` put it on top, as `@group!` does.
+  // `mv!` puts it on top, as `@group!` does; `add!` is gone, and said so.
   const isTop = /^(add|mv)!$/.test(said0)
   const verb = isTop ? said0.slice(0, -1) : said0
   const text = args.trim().slice(said0.length).trim()
@@ -820,15 +820,22 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
       await refresh($, true)
       return 'TODO pane opened.'
     case 'add': {
+      if (isTop) return 'add! is gone: write /todo add @group! <text> for the top of a group, or <4 or >4 for just before or after todo 4.'
+      // Where it goes, as `mv` says it: `<4` just before todo 4, `>4` just after it, `@group[!]` a group's end or top.
       const target = groupIn(rest[0])
-      let body = target ? text.slice(rest[0]!.length).trim() : text
+      const by = /^([<>])\^?(\d+)$/.exec(rest[0] ?? '')
+      if (/^[<>]\^?\d+!$/.test(rest[0] ?? '')) return `! is for a group's top only: write ${rest[0]!.slice(0, -1)} without it.`
+      let body = target || by ? text.slice(rest[0]!.length).trim() : text
       const asked = ID.exec(body)
       if (asked) body = body.slice(0, asked.index)
-      if (!body) return 'Usage: /todo add [@group] <text> [^n]'
+      if (!body) return 'Usage: /todo add [<id|>id|@group[!]] <text> [^n]'
       let into: string | undefined
+      let where = ''
       const item: TodoItem = { state: ' ', text: body, notes: [] }
       const said = await change($, doc => {
-        into = target ? findGroup(doc, target.name) : doc.groups[doc.groups.length - 1]
+        const at = by ? doc.items.findIndex(other => other.id === Number(by[2])) : -1
+        if (by && at < 0) return `No todo ${by[2]}.`
+        into = by ? doc.items[at]!.group : target ? findGroup(doc, target.name) : doc.groups[doc.groups.length - 1]
         if (target && !into) return noGroup(target.name, doc)
         if (asked) {
           const id = Number(asked[1])
@@ -838,9 +845,15 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
           item.id = id
         }
         item.group = into
-        isTop || target?.isTop ? doc.items.unshift(item) : doc.items.push(item)
+        if (by) {
+          // It joins the group of the item it goes next to.
+          doc.items.splice(by[1] === '<' ? at : at + 1, 0, item)
+          where = ` ${by[1] === '<' ? 'before' : 'after'} todo ${by[2]}`
+          return
+        }
+        target?.isTop ? doc.items.unshift(item) : doc.items.push(item)
       })
-      return said || `Added${into ? ` to ${into}` : ''}: ${named(item)}`
+      return said || `Added${where || (into ? ` to ${into}` : '')}: ${named(item)}`
     }
     case 'group': {
       if (!text) return 'Usage: /todo group <name>'
@@ -1879,7 +1892,7 @@ export const register: Register = (on, options) => {
                 const said = await runCommand($, `add ${text}`)
                 if (!said.startsWith('Added')) return void $.ui.toast(said)
                 // The new item shows: a search or filter it wouldn't pass is cleared.
-                const body = text.startsWith('@') ? text.slice(text.split(/\s+/)[0].length).trim() : text
+                const body = /^(@|[<>]\^?\d)/.test(text) ? text.slice(text.split(/\s+/)[0].length).trim() : text
                 if (isFiltering && !matches({ state: ' ', text: body, notes: [] }, query, tags)) await closeSearch()
               }}
             />

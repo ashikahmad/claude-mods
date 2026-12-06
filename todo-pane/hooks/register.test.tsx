@@ -129,7 +129,7 @@ test('commands keep the markdown; the file is named for the start folder', async
 
   await $.command.run({ command: 'todo', args: 'add Write the parser' })
   await $.command.run({ command: 'todo', args: 'add Add tests' })
-  await $.command.run({ command: 'todo', args: 'add! Ship it' })
+  await $.command.run({ command: 'todo', args: 'add <1 Ship it' })
   // Each has an id from the start, which stays as it moves: 1, 2, and 3 on top.
   await $.command.run({ command: 'todo', args: 'start 2' })
   await $.command.run({ command: 'todo', args: 'done 2' })
@@ -1375,6 +1375,30 @@ test('/todo mv puts an item just before or after another, or at a group’s end 
   const bare = await $.command.run({ command: 'todo', args: 'mv 1 2' })
   expect(bare.text).toBe('Write <2 to put it just before todo 2, or >2 just after it.')
   expect((await $.command.run({ command: 'todo', args: 'mv 1 <7' })).text).toBe('No todo 7.')
+})
+
+test('/todo add goes just before or after an item, or to a group’s end or top; add! is gone', async ($, on) => {
+  const files = new Map([[PATH, '## A\n- [ ] a1\n- [ ] a2\n\n## B\n- [ ] b1\n']])
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  expect((await $.command.run({ command: 'todo', args: 'add >1 After a1' })).text).toBe('Added after todo 1: todo 4 “After a1”')
+  expect((await $.command.run({ command: 'todo', args: 'add <^3 Before b1 ^6' })).text).toBe('The next id is 5; ^6 is past it.')
+  // It takes the group of the item it goes next to.
+  expect((await $.command.run({ command: 'todo', args: 'add <^3 Before b1' })).text).toBe('Added before todo 3: todo 5 “Before b1”')
+  await $.command.run({ command: 'todo', args: 'add @a! Top of A' })
+  await $.command.run({ command: 'todo', args: 'add End of B' })
+  expect(plain(files.get(PATH))).toBe(
+    '## A\n- [ ] Top of A\n- [ ] a1\n- [ ] After a1\n- [ ] a2\n\n## B\n- [ ] Before b1\n- [ ] b1\n- [ ] End of B\n',
+  )
+  const before = files.get(PATH)
+  expect((await $.command.run({ command: 'todo', args: 'add <9 Lost' })).text).toBe('No todo 9.')
+  expect((await $.command.run({ command: 'todo', args: 'add >1! Top' })).text).toMatch(/^! is for a group's top only/)
+  expect((await $.command.run({ command: 'todo', args: 'add! Ship it' })).text).toMatch(/^add! is gone/)
+  expect((await $.command.run({ command: 'todo', args: 'add >2' })).text).toMatch(/^Usage/)
+  expect(files.get(PATH)).toBe(before)
+  // A bare number is part of the title.
+  await $.command.run({ command: 'todo', args: 'add 4 eggs' })
+  expect(plain(files.get(PATH)).endsWith('- [ ] End of B\n- [ ] 4 eggs\n')).toBe(true)
 })
 
 test('/todo renumber asks first, then gives 1, 2, 3… in file order and starts the counter again', async ($, on) => {
