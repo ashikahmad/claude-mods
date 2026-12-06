@@ -22,6 +22,11 @@ async function summaries(ui: any): Promise<string[]> {
   return ((await ui.findAll({ type: 'Text', text: SUMMARY })) as any[]).map(t => t.text)
 }
 
+/** How many open notes, each one Markdown block, hold `text`. */
+async function notesOpen(ui: any, text: string): Promise<number> {
+  return ((await ui.findAll({ type: 'Markdown' })) as any[]).filter(md => md.props.text.includes(text)).length
+}
+
 /** A fake host: HOME, a session started in /src/app, and one file system. */
 function fakeHost(
   on: any,
@@ -461,31 +466,30 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const toggleBox = boxes.find(box => JSON.stringify(box) === around[0])
     expect(toggleBox?.props.marginLeft).toBe(surface === 'desktop' ? -0.5 : 0)
     await ui.press({ key: 'todo-notes-0' })
-    expect((await ui.find({ type: 'Text', text: /^first/ }))?.props.wrap).toBe('wrap')
-    expect((await ui.find({ type: 'Text', text: /^second/ }))?.text).toBe('second line')
-    expect((await ui.find({ type: 'Text', text: /sub-point/ }))?.text).toBe('  - a sub-point')
+    // Open, the notes are one block of markdown, the shared indent off, so the sub-point stays nested.
+    expect((await ui.find({ key: 'todo-note-0' }))?.props.text).toBe('first line\nsecond line\n  - a sub-point')
     await ui.press({ key: 'todo-notes-0' })
-    expect(await ui.find({ type: 'Text', text: /^second/ })).toBeFalsy()
+    expect(await ui.find({ key: 'todo-note-0' })).toBeFalsy()
 
     // The card and the row open apart, so the long text shows once.
     await ui.press({ key: 'todo-notes-now' })
-    expect(await ui.findAll({ type: 'Text', text: /^more now/ })).toHaveLength(1)
+    expect(await notesOpen(ui, 'more now')).toBe(1)
     await ui.press({ key: 'todo-notes-2' })
-    expect(await ui.findAll({ type: 'Text', text: /^more now/ })).toHaveLength(2)
+    expect(await notesOpen(ui, 'more now')).toBe(2)
     // Expand All opens the list's descriptions, and each row's ▷ turns to ▽; Collapse All folds them.
     // The NOW card keeps its own.
     await ui.press({ key: 'todo-notes-now' }) // the card closed again
     expect((await ui.find({ key: 'todo-expand' }))?.text).toMatch(/Expand All$/)
     await ui.press({ key: 'todo-expand' })
-    expect(await ui.findAll({ type: 'Text', text: /^second/ })).toHaveLength(1)
-    expect(await ui.findAll({ type: 'Text', text: /^more now/ })).toHaveLength(1)
+    expect(await notesOpen(ui, 'second')).toBe(1)
+    expect(await notesOpen(ui, 'more now')).toBe(1)
     for (const key of ['todo-notes-0', 'todo-notes-2']) expect((await ui.find({ key }))?.text).toBe('▽ ')
     expect((await ui.find({ key: 'todo-notes-now' }))?.text).toBe('▷ ')
     expect((await ui.find({ key: 'todo-expand' }))?.text).toMatch(/Collapse All$/)
     await ui.press({ key: 'todo-notes-now' }) // the card open
     await ui.press({ key: 'todo-expand' })
-    expect(await ui.find({ type: 'Text', text: /^second/ })).toBeFalsy()
-    expect(await ui.findAll({ type: 'Text', text: /^more now/ })).toHaveLength(1)
+    expect(await notesOpen(ui, 'second')).toBe(0)
+    expect(await notesOpen(ui, 'more now')).toBe(1)
     for (const key of ['todo-notes-0', 'todo-notes-2']) expect((await ui.find({ key }))?.text).toBe('▷ ')
     // Opening a description leaves the file as it was.
     expect(files.get(PATH)).toBe('- [ ] One\n  first line\n  second line\n    - a sub-point\n- [ ] Two\n- [*] Three\n  now note\n  more now\n')
@@ -1221,4 +1225,44 @@ test('a state’s character works as its command, on several items at once', asy
   expect(files.get(PATH)).toBe('- [ ] One\n- [-] Two\n- [ ] Three\n- [/] Four\n')
   // Only one item is current at a time.
   expect((await $.command.run({ command: 'todo', args: '* 1 3' })).text).toMatch(/^Only one/)
+})
+
+test('notes draw as markdown: headings bold, no tables, images as links; folded, plain text', async ($, on) => {
+  const notes = [
+    '  - [ ] **Check** the [docs](https://example.com)',
+    '  ## Why',
+    '  Setext',
+    '  ---',
+    '  | a | b |',
+    '  |---|---|',
+    '  ![shot](https://example.com/a.png)',
+    '',
+    '  ```',
+    '  # not a heading',
+    '  ```',
+  ]
+  const files = new Map([[PATH, ['- [ ] One', ...notes, ''].join('\n')]])
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  // Folded: the first line, its markers off.
+  expect(await ui.find({ type: 'Text', text: 'Check the docs' })).toBeTruthy()
+  await ui.press({ key: 'todo-notes-0' })
+  expect((await ui.find({ key: 'todo-note-0' }))?.props.text).toBe(
+    [
+      '- [ ] **Check** the [docs](https://example.com)',
+      '**Why**',
+      '**Setext**',
+      '| a | b |',
+      '\\|---\\|---\\|',
+      '[shot](https://example.com/a.png)',
+      '',
+      '```',
+      '# not a heading',
+      '```',
+    ].join('\n'),
+  )
+  // The file keeps what was written.
+  expect(files.get(PATH)).toBe(['- [ ] One', ...notes, ''].join('\n'))
+  await ui.unmount()
 })

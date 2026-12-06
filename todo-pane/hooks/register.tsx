@@ -47,6 +47,8 @@ const filter = atom({ plugin: 'todo-pane', key: 'filter' } as const, [] as strin
  * folded across sessions; null until the list's are loaded. The file doesn't change.
  */
 const collapsed = atom({ plugin: 'todo-pane', key: 'collapsed' } as const, null as Collapsed | null)
+/** How many characters of notes Expand All opens at most: one drawing holds 100,000 in all. */
+const EXPAND_CAP = 60_000
 /** How many done items "Keep Last" keeps. */
 const KEEP = 5
 /**
@@ -772,17 +774,68 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
   }
 }
 
-/** An item's first written note line, trimmed of its indent and list mark. */
+/** An item's first written note line, as plain text: its indent and markdown markers taken off. */
 function firstNote(item: TodoItem): string | undefined {
-  const line = item.notes.find(note => note.trim() !== '')
-  return line?.trim().replace(/^[-*]\s+/, '')
+  const line = item.notes.find(note => note.trim() !== '' && !/^\s*(```|~~~)/.test(note))
+  return line === undefined ? undefined : plainLine(line)
 }
 
-/** Every written note line, the indent they share removed, so sub-bullets keep theirs. */
-function allNotes(item: TodoItem): string[] {
-  const lines = item.notes.filter(note => note.trim() !== '')
-  const indent = Math.min(...lines.map(line => line.length - line.trimStart().length))
-  return lines.map(line => line.slice(indent).trimEnd())
+/** One line of markdown as plain text: list, quote, heading and checkbox marks, emphasis, code ticks and link targets off. */
+function plainLine(line: string): string {
+  return line
+    .trim()
+    .replace(/^(>\s*)+/, '')
+    .replace(/^#{1,6}\s+/, '')
+    .replace(/^([-*+]|\d+[.)])\s+/, '')
+    .replace(/^\[[ xX]\]\s+/, '')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/(\*\*|__|~~)(.+?)\1/g, '$2')
+    .replace(/(^|\W)[*_](\S(?:.*?\S)?)[*_](?=\W|$)/g, '$1$2')
+    .replace(/`([^`]*)`/g, '$1')
+}
+
+/**
+ * The notes as the markdown drawn for them: the shared indent removed; headings drawn as bold lines,
+ * since a heading in a note would outrank the item; a table's divider row escaped, so no table forms;
+ * an image as its link. Lines inside a code fence stay as they are. The file keeps what was written.
+ */
+function notesMarkdown(item: TodoItem): string {
+  const lines = allNotes(item, true)
+  let fence: string | undefined
+  const out: string[] = []
+  for (const [n, line] of lines.entries()) {
+    const opens = /^\s*(```|~~~)/.exec(line)?.[1]
+    if (fence !== undefined) {
+      if (opens === fence) fence = undefined
+      out.push(line)
+      continue
+    }
+    if (opens) {
+      fence = opens
+      out.push(line)
+      continue
+    }
+    const heading = /^\s*#{1,6}\s+(.*?)\s*#*\s*$/.exec(line)
+    if (heading) out.push(heading[1] ? `**${heading[1]}**` : '')
+    else if (/^\s*(=+|-{2,})\s*$/.test(line) && n > 0 && lines[n - 1]!.trim() !== '' && out.length > 0) {
+      // A setext heading: the line above, made bold; the underline goes.
+      const above = out.pop()!
+      out.push(`**${above.trim()}**`)
+    } else if (/^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(line) && line.includes('|')) out.push(line.replace(/\|/g, '\\|'))
+    else out.push(line.replace(/!\[([^\]]*)\]\(([^)]*)\)/g, (_, alt: string, url: string) => `[${alt || 'image'}](${url})`))
+  }
+  return out.join('\n')
+}
+
+/**
+ * Every note line, the indent they share removed, so sub-bullets keep theirs. Blank lines are left out,
+ * unless `withBlanks`: markdown needs them, between paragraphs and in code.
+ */
+function allNotes(item: TodoItem, withBlanks = false): string[] {
+  const lines = withBlanks ? item.notes : item.notes.filter(note => note.trim() !== '')
+  const written = lines.filter(line => line.trim() !== '')
+  const indent = Math.min(...written.map(line => line.length - line.trimStart().length))
+  return lines.map(line => (line.trim() === '' ? '' : line.slice(indent).trimEnd()))
 }
 
 /** Names an item across moves and renumbering: its group and its text. */
@@ -871,7 +924,7 @@ export const register: Register = (on, options) => {
     if (e.props.isFocused && !wasFocused) $.clock.after(0, () => void refresh($))
     wasFocused = e.props.isFocused === true
     const elements = $.ui.resolve(e)
-    const { Box, Text, Button, Input, Progress } = elements
+    const { Box, Text, Button, Input, Progress, Markdown } = elements
     // The terminal's table lists Svg too, but draws none there.
     const Svg = e.surface !== 'terminal' && 'Svg' in elements ? elements.Svg : undefined
     const isTerminal = e.surface === 'terminal'
@@ -984,8 +1037,13 @@ export const register: Register = (on, options) => {
       const key = noteKey(item, id === 'now')
       await update($, expanded, keys => (keys.includes(key) ? keys.filter(k => k !== key) : [...keys, key]))
     }
-    // Toggle all: the list's descriptions only; the NOW card keeps its own.
-    const allKeys = current.items.filter(item => firstNote(item) !== undefined).map(item => noteKey(item, false))
+    // Toggle all: the list's descriptions only; the NOW card keeps its own. One drawing holds
+    // 100,000 characters, so Expand All opens descriptions in order until they come to EXPAND_CAP.
+    const withNotes = current.items.filter(item => firstNote(item) !== undefined)
+    let room = EXPAND_CAP
+    const allKeys = withNotes
+      .filter(item => (room -= item.notes.join('\n').length) >= 0)
+      .map(item => noteKey(item, false))
     const isAllOpen = allKeys.length > 0 && allKeys.every(key => open.has(key))
     const toggleAll = async () => {
       await update($, expanded, keys =>
@@ -1072,11 +1130,7 @@ export const register: Register = (on, options) => {
           {/* minWidth 0, so a one-line description is cut at the pane's edge, with its ellipsis. */}
           <Box flexShrink={1} minWidth={0} flexDirection="column">
             {isShown ? (
-              allNotes(item).map((line, n) => (
-                <Text key={`todo-note-${id}-${n}`} size="caption" dimColor wrap="wrap">
-                  {line}
-                </Text>
-              ))
+              <Markdown key={`todo-note-${id}`} text={notesMarkdown(item)} dimColor />
             ) : (
               <Text size="caption" dimColor wrap="truncate-end">
                 {first}
