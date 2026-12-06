@@ -6,7 +6,12 @@ export type TodoState = ' ' | '*' | '/' | '?' | 'x' | '-'
 
 export type TodoItem = {
   state: TodoState
-  /** The title as written, `#tags` included. */
+  /**
+   * Its id, written ` ^12` at the end of its line: what commands and the pane name it by, kept across
+   * moves. Undefined until one is given.
+   */
+  id?: number
+  /** The title as written, `#tags` included, the id not. */
   text: string
   /** Lines under the item, as written. */
   notes: string[]
@@ -21,7 +26,7 @@ export type TodoView = {
   folder?: string
   /** The `## headings`, in file order, empty ones included. */
   groups: string[]
-  /** Every item in file order; its index + 1 is the number commands use. */
+  /** Every item in file order. */
   items: TodoItem[]
   /** 0.7's per-branch lists for this folder, offered while it has no list of its own. */
   oldLists?: string[]

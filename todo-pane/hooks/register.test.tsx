@@ -27,13 +27,32 @@ async function notesOpen(ui: any, text: string): Promise<number> {
   return ((await ui.findAll({ type: 'Markdown' })) as any[]).filter(md => md.props.text.includes(text)).length
 }
 
+/** A list with ids, as 0.11 writes it: ` ^1`, ` ^2`… in file order, and the counter. */
+function ids(text: string): string {
+  let n = 0
+  const lines = text.split('\n').map(line => (/^- \[.\]/.test(line.replace(/\r$/, '')) ? line.replace(/(\r?)$/, ` ^${++n}$1`) : line))
+  if (n === 0) return text
+  const cr = text.includes('\r\n') ? '\r' : ''
+  const title = lines.findIndex(line => /^#\s/.test(line))
+  lines.splice(title + 1, 0, `<!-- todo-pane next-id: ${n + 1} -->${cr}`)
+  return lines.join('\n')
+}
+
+/** A list as written before ids: each ` ^n` and the counter taken off. */
+function plain(text: string | undefined): string | undefined {
+  // At the file's top a counter is followed by the blank line the pane writes before a group.
+  return text?.replace(/^<!-- todo-pane next-id: \d+ -->\r?\n(?=\r?\n##)\r?\n/, '').replace(/^<!-- todo-pane next-id: \d+ -->\r?\n/m, '').replace(/ \^\d+(\r?)$/gm, '$1')
+}
+
 /** A fake host: HOME, a session started in /src/app, and one file system. */
 function fakeHost(
   on: any,
   files: Map<string, string>,
   where = { project: '/src/app', cwd: '/src/app' },
   broken = new Set<string>(),
+  withIds = true,
 ) {
+  if (withIds) for (const [path, text] of files) if (path.endsWith('.md')) files.set(path, ids(text))
   const ran: string[][] = []
   on('process.run', (_: any, e: any) => {
     const argv: string[] = e.argv
@@ -111,19 +130,21 @@ test('commands keep the markdown; the file is named for the start folder', async
   await $.command.run({ command: 'todo', args: 'add Write the parser' })
   await $.command.run({ command: 'todo', args: 'add Add tests' })
   await $.command.run({ command: 'todo', args: 'add! Ship it' })
+  // Each has an id from the start, which stays as it moves: 1, 2, and 3 on top.
   await $.command.run({ command: 'todo', args: 'start 2' })
   await $.command.run({ command: 'todo', args: 'done 2' })
-  await $.command.run({ command: 'todo', args: 'start 3' })
   await $.command.run({ command: 'todo', args: 'start 1' })
-  await $.command.run({ command: 'todo', args: 'mv 3 2' })
+  await $.command.run({ command: 'todo', args: 'start 3' })
+  await $.command.run({ command: 'todo', args: 'mv 2 <1' })
 
   const text = files.get(PATH)!
-  expect(text.startsWith('# TODO · app\n\nFolder: /src/app\n')).toBe(true)
+  // The counter sits under the title.
+  expect(text.startsWith('# TODO · app\n<!-- todo-pane next-id: 4 -->\n\nFolder: /src/app\n')).toBe(true)
   expect(text.endsWith(
     [
-      '- [*] Ship it',
-      '- [/] Add tests',
-      '- [x] Write the parser',
+      '- [*] Ship it ^3',
+      '- [x] Add tests ^2',
+      '- [/] Write the parser ^1',
       '',
     ].join('\n'),
   )).toBe(true)
@@ -137,7 +158,7 @@ test('a hand-written file keeps its notes and other lines', async ($, on) => {
   await $.command.run({ command: 'todo', args: 'half 1' })
 
   // A state change touches only its line: Two keeps its capital X.
-  expect(files.get(PATH)).toBe('# Mine\n\nSome intro.\n\n- [/] One\n  a note\n- [X] Two `1234567`\n')
+  expect(plain(files.get(PATH))).toBe('# Mine\n\nSome intro.\n\n- [/] One\n  a note\n- [X] Two `1234567`\n')
 })
 
 test('the pane lists the items, and a press on a box ticks it and unticks it', async ($, on) => {
@@ -146,11 +167,11 @@ test('the pane lists the items, and a press on a box ticks it and unticks it', a
   await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: /One/ }))?.text).toBe('1. One')
-  await ui.press({ key: 'todo-0' })
-  expect(files.get(PATH)).toBe('- [x] One\n- [x] Two\n')
+  expect((await ui.find({ type: 'Text', text: /One/ }))?.text).toBe('1 One')
   await ui.press({ key: 'todo-1' })
-  expect(files.get(PATH)).toBe('- [x] One\n- [ ] Two\n')
+  expect(plain(files.get(PATH))).toBe('- [x] One\n- [x] Two\n')
+  await ui.press({ key: 'todo-2' })
+  expect(plain(files.get(PATH))).toBe('- [x] One\n- [ ] Two\n')
   await ui.unmount()
 })
 
@@ -160,19 +181,19 @@ test('skip marks an item won\u2019t do: crossed out, out of the count, and a pre
   await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
 
   await $.command.run({ command: 'todo', args: 'skip 3' })
-  expect(files.get(PATH)).toBe('- [x] One\n- [ ] Two\n- [-] Three\n')
+  expect(plain(files.get(PATH))).toBe('- [x] One\n- [ ] Two\n- [-] Three\n')
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await ui.find({ type: 'Text', text: /of 2 done/ }))?.text).toContain('1 of 2 done')
   const row = (await ui.find({ type: 'Text', text: /Three/ } as any)) as any
   expect(row.children.find((c: any) => c.children?.[0] === 'Three')?.props).toMatchObject({ strikethrough: true })
-  await ui.press({ key: 'todo-2' })
-  expect(files.get(PATH)).toBe('- [x] One\n- [ ] Two\n- [ ] Three\n')
+  await ui.press({ key: 'todo-3' })
+  expect(plain(files.get(PATH))).toBe('- [x] One\n- [ ] Two\n- [ ] Three\n')
   await ui.unmount()
 
   await $.command.run({ command: 'todo', args: 'skip 2' })
   await $.command.run({ command: 'todo', args: 'clear' })
-  expect(files.get(PATH)).toBe('- [ ] Three\n')
+  expect(plain(files.get(PATH))).toBe('- [ ] Three\n')
 })
 
 test('after /clear empties the state, the next look shows the unchanged file again', async ($, on) => {
@@ -195,7 +216,7 @@ test('after /clear empties the state, the next look shows the unchanged file aga
   expect(isCleared).toBe(false)
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: /One/ }))?.text).toBe('1. One')
+  expect((await ui.find({ type: 'Text', text: /One/ }))?.text).toBe('1 One')
   await ui.unmount()
 })
 
@@ -226,9 +247,9 @@ test('groups: headings round-trip, add and mv find a group by a word', async ($,
   await $.command.run({ command: 'todo', args: 'add Docs two' })
   await $.command.run({ command: 'todo', args: 'group Later' })
   await $.command.run({ command: 'todo', args: 'mv 1 @later' })
-  await $.command.run({ command: 'todo', args: 'mv 4 2' })
+  await $.command.run({ command: 'todo', args: 'mv 5 >2' })
 
-  expect(files.get(PATH)).toBe(
+  expect(plain(files.get(PATH))).toBe(
     [
       '# List',
       '',
@@ -261,7 +282,7 @@ test('the pane shows each group with its done count', async ($, on) => {
   // The count sits in the muted line under each title.
   expect((await summaries(ui))[0]).toBe('1/2 done')
   expect((await summaries(ui))[1]).toBe('0/1 done')
-  expect((await ui.find({ type: 'Text', text: /B1/ }))?.text).toBe('3. B1')
+  expect((await ui.find({ type: 'Text', text: /B1/ }))?.text).toBe('3 B1')
   await ui.unmount()
 })
 
@@ -294,7 +315,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(field?.props.label).toBe(surface === 'terminal' ? 'Add' : undefined)
     expect(field?.props.placeholder).toBe('[@group] New task')
     await ui.input({ key: 'todo-add-0', text: 'A2' })
-    expect(files.get(PATH)).toBe('## Alpha\n- [x] A1\n- [ ] A2\n')
+    expect(plain(files.get(PATH))).toBe('## Alpha\n- [x] A1\n- [ ] A2\n')
     expect(await ui.find({ key: 'todo-add-1' })).toBeTruthy()
     await ui.unmount()
   })
@@ -307,7 +328,7 @@ test('desktop widget: a glance at the current and next item, no buttons', async 
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, placement: 'widget' } })
   // The current item carries its number, as the list and the /todo commands give it.
-  expect((await ui.find({ type: 'Text', text: /Now/ }))?.text).toBe('▶️ 2. Now')
+  expect((await ui.find({ type: 'Text', text: /Now/ }))?.text).toBe('▶️ 2 Now')
   expect((await ui.find({ type: 'Text', text: /^Next/ }))?.text).toBe('Next: Later')
   expect(await ui.find({ type: 'Button' })).toBeFalsy()
   await ui.unmount()
@@ -320,7 +341,7 @@ test('a cd doesn\u2019t change the list; a branch never named it', async ($, on)
   await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
   where.cwd = '/src/app/sub'
   await $.command.run({ command: 'todo', args: 'add Two' })
-  expect(files.get(PATH)).toBe('- [ ] One\n- [ ] Two\n')
+  expect(plain(files.get(PATH))).toBe('- [ ] One\n- [ ] Two\n')
   expect((await $.command.run({ command: 'todo', args: 'path' })).text).toBe(PATH)
 })
 
@@ -332,12 +353,12 @@ test('desktop: Start makes an item current, the NOW card finishes it, notes show
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect((await ui.find({ type: 'Text', text: /^why/ }))?.text).toBe('why it matters')
   // The box shows its emoji, not a label in its place.
-  expect((await ui.find({ key: 'todo-1' }))?.text).toBe('⬜')
-  await ui.press({ key: 'todo-start-0' })
-  expect(files.get(PATH)).toBe('- [*] One\n  why it matters\n- [ ] Two\n')
-  expect(await ui.find({ key: 'todo-start-0' })).toBeFalsy()
+  expect((await ui.find({ key: 'todo-2' }))?.text).toBe('⬜')
+  await ui.press({ key: 'todo-start-1' })
+  expect(plain(files.get(PATH))).toBe('- [*] One\n  why it matters\n- [ ] Two\n')
+  expect(await ui.find({ key: 'todo-start-1' })).toBeFalsy()
   await ui.press({ key: 'todo-now-done' })
-  expect(files.get(PATH)).toBe('- [x] One\n  why it matters\n- [ ] Two\n')
+  expect(plain(files.get(PATH))).toBe('- [x] One\n  why it matters\n- [ ] Two\n')
   await ui.unmount()
 })
 
@@ -347,7 +368,7 @@ test('terminal: no hover Start control', async ($, on) => {
   await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await ui.find({ key: 'todo-start-0' })).toBeFalsy()
+  expect(await ui.find({ key: 'todo-start-1' })).toBeFalsy()
   // No descriptions, no Expand All.
   expect(await ui.find({ key: 'todo-expand' })).toBeFalsy()
   await ui.unmount()
@@ -360,21 +381,22 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
 
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect(await ui.find({ key: 'todo-up-0' })).toBeFalsy()
+    expect(await ui.find({ key: 'todo-up-1' })).toBeFalsy()
     await ui.press({ key: 'todo-sort' })
     expect(await ui.find({ key: 'todo-add-0' })).toBeFalsy()
 
-    await ui.press({ key: 'todo-down-0' }) // a1 below a2
-    expect(files.get(PATH)).toBe('## A\n- [ ] a2\n- [ ] a1\n\n## B\n- [ ] b1\n\n## C\n')
+    // The arrows are keyed by id, so a1's stay its own as it moves.
+    await ui.press({ key: 'todo-down-1' }) // a1 below a2
+    expect(plain(files.get(PATH))).toBe('## A\n- [ ] a2\n- [ ] a1\n\n## B\n- [ ] b1\n\n## C\n')
     await ui.press({ key: 'todo-down-1' }) // a1 crosses into the top of B
-    expect(files.get(PATH)).toBe('## A\n- [ ] a2\n\n## B\n- [ ] a1\n- [ ] b1\n\n## C\n')
-    await ui.press({ key: 'todo-down-2' }) // b1 into the empty group C
-    expect(files.get(PATH)).toBe('## A\n- [ ] a2\n\n## B\n- [ ] a1\n\n## C\n- [ ] b1\n')
-    await ui.press({ key: 'todo-up-0' }) // already at the top: nothing changes
-    expect(files.get(PATH)).toBe('## A\n- [ ] a2\n\n## B\n- [ ] a1\n\n## C\n- [ ] b1\n')
+    expect(plain(files.get(PATH))).toBe('## A\n- [ ] a2\n\n## B\n- [ ] a1\n- [ ] b1\n\n## C\n')
+    await ui.press({ key: 'todo-down-3' }) // b1 into the empty group C
+    expect(plain(files.get(PATH))).toBe('## A\n- [ ] a2\n\n## B\n- [ ] a1\n\n## C\n- [ ] b1\n')
+    await ui.press({ key: 'todo-up-2' }) // already at the top: nothing changes
+    expect(plain(files.get(PATH))).toBe('## A\n- [ ] a2\n\n## B\n- [ ] a1\n\n## C\n- [ ] b1\n')
 
     await ui.press({ key: 'todo-sort' })
-    expect(await ui.find({ key: 'todo-up-0' })).toBeFalsy()
+    expect(await ui.find({ key: 'todo-up-1' })).toBeFalsy()
     await ui.unmount()
   })
 }
@@ -386,12 +408,12 @@ test('clear removes done items: everywhere, in one group, or keeping the last fe
   await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
 
   await $.command.run({ command: 'todo', args: 'clear @B keep 1' })
-  expect(files.get(PATH)).toBe('## A\n- [x] a1\n- [x] a2\n\n## B\n- [ ] b2\n- [x] b3\n\n## C\n')
+  expect(plain(files.get(PATH))).toBe('## A\n- [x] a1\n- [x] a2\n\n## B\n- [ ] b2\n- [x] b3\n\n## C\n')
   await $.command.run({ command: 'todo', args: 'clear keep 2' })
-  expect(files.get(PATH)).toBe('## A\n- [x] a2\n\n## B\n- [ ] b2\n- [x] b3\n\n## C\n')
+  expect(plain(files.get(PATH))).toBe('## A\n- [x] a2\n\n## B\n- [ ] b2\n- [x] b3\n\n## C\n')
   await $.command.run({ command: 'todo', args: 'clear' })
   // A is emptied by the clear and goes; C was empty already and stays.
-  expect(files.get(PATH)).toBe('## B\n- [ ] b2\n\n## C\n')
+  expect(plain(files.get(PATH))).toBe('## B\n- [ ] b2\n\n## C\n')
 })
 
 for (const surface of ['terminal', 'desktop'] as const) {
@@ -410,18 +432,18 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
     // Nothing goes until an answer.
     await ui.press({ key: 'todo-clear' })
-    expect(files.get(PATH)).toBe(lines.join('\n') + '\n')
+    expect(plain(files.get(PATH))).toBe(lines.join('\n') + '\n')
     await ui.press({ key: 'todo-clear-cancel' })
     expect(await ui.find({ key: 'todo-clear-all' })).toBeFalsy()
 
     await ui.press({ key: 'todo-clear' })
     await ui.press({ key: 'todo-clear-keep' })
-    expect(files.get(PATH)).toBe('## A\n- [x] d2\n- [x] d3\n- [x] d4\n- [x] d5\n- [x] d6\n- [ ] open\n')
+    expect(plain(files.get(PATH))).toBe('## A\n- [x] d2\n- [x] d3\n- [x] d4\n- [x] d5\n- [x] d6\n- [ ] open\n')
     await ui.press({ key: 'todo-clear' })
     // Five or fewer: only All and Cancel.
     expect(await ui.find({ key: 'todo-clear-keep' })).toBeFalsy()
     await ui.press({ key: 'todo-clear-all' })
-    expect(files.get(PATH)).toBe('## A\n- [ ] open\n')
+    expect(plain(files.get(PATH))).toBe('## A\n- [ ] open\n')
     expect(await ui.find({ key: 'todo-clear' })).toBeFalsy()
     await ui.unmount()
   })
@@ -436,7 +458,7 @@ test('desktop: a group heading clears only its own done items', async ($, on) =>
   await ui.press({ key: 'todo-clear-group-A' })
   expect((await ui.find({ type: 'Text', text: /^Clear 1 done in A/ }))?.text).toBe('Clear 1 done in A? This can’t be undone.')
   await ui.press({ key: 'todo-clear-all' })
-  expect(files.get(PATH)).toBe('## A\n- [ ] a2\n\n## B\n- [x] b1\n')
+  expect(plain(files.get(PATH))).toBe('## A\n- [ ] a2\n\n## B\n- [x] b1\n')
   await ui.unmount()
 })
 
@@ -448,16 +470,16 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
     const ui = await $.ui.mount({ ...PANE, surface })
     // No description, no toggle. The current item has one in its row and one in the NOW card.
-    expect(await ui.find({ key: 'todo-notes-1' })).toBeFalsy()
-    expect(await ui.find({ key: 'todo-notes-2' })).toBeTruthy()
+    expect(await ui.find({ key: 'todo-notes-2' })).toBeFalsy()
+    expect(await ui.find({ key: 'todo-notes-3' })).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: /^second/ })).toBeFalsy()
 
     // The toggle starts the description's line, a space after it; the title's line has none.
-    expect((await ui.find({ key: 'todo-notes-0' }))?.text).toBe('▷ ')
+    expect((await ui.find({ key: 'todo-notes-1' }))?.text).toBe('▷ ')
     const boxes = (await ui.findAll({ type: 'Box' })) as any[]
     const around = boxes
       .map(box => JSON.stringify(box))
-      .filter(text => text.includes('"todo-notes-0"'))
+      .filter(text => text.includes('"todo-notes-1"'))
       .sort((a, b) => a.length - b.length)
     const line = around.find(text => text.includes('first line'))!
     expect(line).toBeTruthy()
@@ -465,16 +487,16 @@ for (const surface of ['terminal', 'desktop'] as const) {
     // On the desktop its box is pulled back half a cell, the inset the desktop gives a button's label.
     const toggleBox = boxes.find(box => JSON.stringify(box) === around[0])
     expect(toggleBox?.props.marginLeft).toBe(surface === 'desktop' ? -0.5 : 0)
-    await ui.press({ key: 'todo-notes-0' })
+    await ui.press({ key: 'todo-notes-1' })
     // Open, the notes are one block of markdown, the shared indent off, so the sub-point stays nested.
-    expect((await ui.find({ key: 'todo-note-0' }))?.props.text).toBe('first line\nsecond line\n  - a sub-point')
-    await ui.press({ key: 'todo-notes-0' })
-    expect(await ui.find({ key: 'todo-note-0' })).toBeFalsy()
+    expect((await ui.find({ key: 'todo-note-1' }))?.props.text).toBe('first line\nsecond line\n  - a sub-point')
+    await ui.press({ key: 'todo-notes-1' })
+    expect(await ui.find({ key: 'todo-note-1' })).toBeFalsy()
 
     // The card and the row open apart, so the long text shows once.
     await ui.press({ key: 'todo-notes-now' })
     expect(await notesOpen(ui, 'more now')).toBe(1)
-    await ui.press({ key: 'todo-notes-2' })
+    await ui.press({ key: 'todo-notes-3' })
     expect(await notesOpen(ui, 'more now')).toBe(2)
     // Expand All opens the list's descriptions, and each row's ▷ turns to ▽; Collapse All folds them.
     // The NOW card keeps its own.
@@ -483,16 +505,16 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.press({ key: 'todo-expand' })
     expect(await notesOpen(ui, 'second')).toBe(1)
     expect(await notesOpen(ui, 'more now')).toBe(1)
-    for (const key of ['todo-notes-0', 'todo-notes-2']) expect((await ui.find({ key }))?.text).toBe('▽ ')
+    for (const key of ['todo-notes-1', 'todo-notes-3']) expect((await ui.find({ key }))?.text).toBe('▽ ')
     expect((await ui.find({ key: 'todo-notes-now' }))?.text).toBe('▷ ')
     expect((await ui.find({ key: 'todo-expand' }))?.text).toMatch(/Collapse All$/)
     await ui.press({ key: 'todo-notes-now' }) // the card open
     await ui.press({ key: 'todo-expand' })
     expect(await notesOpen(ui, 'second')).toBe(0)
     expect(await notesOpen(ui, 'more now')).toBe(1)
-    for (const key of ['todo-notes-0', 'todo-notes-2']) expect((await ui.find({ key }))?.text).toBe('▷ ')
+    for (const key of ['todo-notes-1', 'todo-notes-3']) expect((await ui.find({ key }))?.text).toBe('▷ ')
     // Opening a description leaves the file as it was.
-    expect(files.get(PATH)).toBe('- [ ] One\n  first line\n  second line\n    - a sub-point\n- [ ] Two\n- [*] Three\n  now note\n  more now\n')
+    expect(plain(files.get(PATH))).toBe('- [ ] One\n  first line\n  second line\n    - a sub-point\n- [ ] Two\n- [*] Three\n  now note\n  more now\n')
     await ui.unmount()
   })
 }
@@ -512,11 +534,11 @@ test('the engine watches the list and its folder from the start; a change is rea
   await clock.advance(60_000)
   expect(await ui.find({ type: 'Text', text: /Two/ })).toBeFalsy()
   await $.classic.FileChanged({ file_path: PATH, event: 'change' })
-  expect((await ui.find({ type: 'Text', text: /Two/ }))?.text).toBe('2. Two')
+  expect((await ui.find({ type: 'Text', text: /Two/ }))?.text).toBe('· Two')
 
   files.set(PATH, '- [ ] One\n- [ ] Two\n- [ ] Three\n')
   await $.classic.Stop({ stop_hook_active: false })
-  expect((await ui.find({ type: 'Text', text: /Three/ }))?.text).toBe('3. Three')
+  expect((await ui.find({ type: 'Text', text: /Three/ }))?.text).toBe('3 Three')
 
   // Watched, so there is no refresh button: the header has Open File alone.
   expect(await ui.find({ key: 'todo-refresh' })).toBeFalsy()
@@ -536,12 +558,12 @@ test('loaded after the session started, nothing is watched: it looks every 2 s w
   await clock.advance(1_000)
   expect(await ui.find({ type: 'Text', text: /Two/ })).toBeFalsy()
   await clock.advance(1_000)
-  expect((await ui.find({ type: 'Text', text: /Two/ }))?.text).toBe('2. Two')
+  expect((await ui.find({ type: 'Text', text: /Two/ }))?.text).toBe('· Two')
 
   // A list moved in from elsewhere shows the same way.
   files.set(PATH, '- [ ] One\n- [ ] Two\n- [ ] Moved in\n')
   await clock.advance(2_000)
-  expect((await ui.find({ type: 'Text', text: /Moved in/ }))?.text).toBe('3. Moved in')
+  expect((await ui.find({ type: 'Text', text: /Moved in/ }))?.text).toBe('· Moved in')
 
   // No look while the pane is closed: the file isn't touched.
   panes.isOpen = false
@@ -550,7 +572,7 @@ test('loaded after the session started, nothing is watched: it looks every 2 s w
   expect(await ui.find({ type: 'Text', text: /Closed meanwhile/ })).toBeFalsy()
   panes.isOpen = true
   await clock.advance(2_000)
-  expect((await ui.find({ type: 'Text', text: /Closed meanwhile/ }))?.text).toBe('1. Closed meanwhile')
+  expect((await ui.find({ type: 'Text', text: /Closed meanwhile/ }))?.text).toBe('· Closed meanwhile')
   await ui.unmount()
 })
 
@@ -568,7 +590,7 @@ test('once a session starts with the watch, the timed look stops', async ($, on)
   expect(counts.stat).toBe(before)
   expect(await ui.find({ type: 'Text', text: /Two/ })).toBeFalsy()
   await $.classic.FileChanged({ file_path: PATH, event: 'change' })
-  expect((await ui.find({ type: 'Text', text: /Two/ }))?.text).toBe('2. Two')
+  expect((await ui.find({ type: 'Text', text: /Two/ }))?.text).toBe('· Two')
   await ui.unmount()
 })
 
@@ -594,7 +616,7 @@ test('the listsFolder setting picks where lists are kept, and is what is watched
   await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
   expect((await $.classic.SessionStart({ source: 'startup' })).watchPaths).toEqual(['/home/me/lists', '/home/me/lists/-src-app.md'])
   await $.command.run({ command: 'todo', args: 'add One' })
-  expect(files.get('/home/me/lists/-src-app.md')!.endsWith('- [ ] One\n')).toBe(true)
+  expect(files.get('/home/me/lists/-src-app.md')!.endsWith('- [ ] One ^1\n')).toBe(true)
 })
 
 for (const surface of ['terminal', 'desktop'] as const) {
@@ -605,25 +627,25 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
     const ui = await $.ui.mount({ ...PANE, surface })
     // The title reads as written, its tags plain: the only #bug drawn on its own is its button's.
-    expect((await ui.find({ type: 'Text', text: /branch switching/ }))?.text).toBe('1. Fix the branch switching #bug and #ios')
+    expect((await ui.find({ type: 'Text', text: /branch switching/ }))?.text).toBe('1 Fix the branch switching #bug and #ios')
     expect(await ui.findAll({ type: 'Text', text: /^#bug$/ })).toHaveLength(1)
     // The row's text column may shrink below its one-line description, so the title wraps.
     const column = ((await ui.findAll({ type: 'Box' })) as any[]).find(box => box.props.minWidth === 0)
     expect(column?.props).toMatchObject({ flexGrow: 1, flexShrink: 1, flexDirection: 'column' })
     // The tag line: one button per tag; #123 and code are not tags.
-    expect(await ui.find({ key: 'todo-tag-0-bug' })).toBeTruthy()
-    expect(await ui.find({ key: 'todo-tag-0-ios' })).toBeTruthy()
-    expect(await ui.find({ key: 'todo-tag-0-123' })).toBeFalsy()
-    expect(await ui.find({ key: 'todo-tag-0-notatag' })).toBeFalsy()
-    expect(await ui.find({ key: 'todo-tag-1-bug' })).toBeFalsy()
+    expect(await ui.find({ key: 'todo-tag-1-bug' })).toBeTruthy()
+    expect(await ui.find({ key: 'todo-tag-1-ios' })).toBeTruthy()
+    expect(await ui.find({ key: 'todo-tag-1-123' })).toBeFalsy()
+    expect(await ui.find({ key: 'todo-tag-1-notatag' })).toBeFalsy()
+    expect(await ui.find({ key: 'todo-tag-2-bug' })).toBeFalsy()
     // On the desktop a small gap sets the tag line off the title.
-    expect(((await ui.find({ key: 'todo-tags-0' })) as any)?.props.marginTop).toBe(surface === 'desktop' ? 0.15 : 0)
+    expect(((await ui.find({ key: 'todo-tags-1' })) as any)?.props.marginTop).toBe(surface === 'desktop' ? 0.15 : 0)
     // And a small gap above each row but the first.
-    expect(((await ui.find({ key: 'todo-row-0' })) as any)?.props.marginTop).toBe(0)
-    expect(((await ui.find({ key: 'todo-row-1' })) as any)?.props.marginTop).toBe(surface === 'desktop' ? 'xs' : 0)
+    expect(((await ui.find({ key: 'todo-row-1' })) as any)?.props.marginTop).toBe(0)
+    expect(((await ui.find({ key: 'todo-row-2' })) as any)?.props.marginTop).toBe(surface === 'desktop' ? 'xs' : 0)
     // On desktop a thin blue border, no padding of its own; the terminal draws coloured text alone.
-    expect((await ui.find({ key: 'todo-tag-0-bug' }))?.text).toBe('#bug')
-    const chip = (await ui.find({ key: 'todo-tag-0-bug-chip' })) as any
+    expect((await ui.find({ key: 'todo-tag-1-bug' }))?.text).toBe('#bug')
+    const chip = (await ui.find({ key: 'todo-tag-1-bug-chip' })) as any
     if (surface === 'desktop') {
       expect(chip?.props).toMatchObject({ borderStyle: 'single', paddingX: 0, paddingY: 0 })
       expect(chip?.props.borderColor).toBeTruthy()
@@ -652,14 +674,14 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(header.indexOf('"todo-search-open"')).toBeLessThan(header.indexOf('"todo-open"'))
 
     // A tag from a row's tag line filters, and shows the field with the filter line; a description's tag counts too.
-    await ui.press({ key: 'todo-tag-0-ios' })
+    await ui.press({ key: 'todo-tag-1-ios' })
     expect(await ui.find({ key: 'todo-search-0' })).toBeTruthy()
     // In the terminal the field sits in a dim rounded border; the desktop draws a field of its own.
     expect(((await ui.find({ key: 'todo-search-row' })) as any)?.props.borderStyle).toBe(surface === 'terminal' ? 'round' : undefined)
     // ⌕ Search stays, selected: not dimmed, and outlined on the desktop.
     expect(((await ui.find({ key: 'todo-search-open' })) as any)?.props.dimColor).toBe(false)
     expect(!!(await ui.find({ key: 'todo-search-open-chip' }))).toBe(surface === 'desktop')
-    expect((await ui.find({ type: 'Text', text: /Write docs/ }))?.text).toBe('2. Write docs')
+    expect((await ui.find({ type: 'Text', text: /Write docs/ }))?.text).toBe('2 Write docs')
     expect(await ui.find({ type: 'Text', text: /Polish/ })).toBeFalsy()
     expect(await ui.find({ type: 'Text', text: /^Filter:$/ })).toBeTruthy()
     // Each tag's ✕ says a tap removes it; no hint line beside.
@@ -668,15 +690,15 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect((await summaries(ui))[1]).toBe('Empty')
     expect(await ui.find({ key: 'todo-sort' })).toBeFalsy()
     // Two tags: an item must have both.
-    await ui.press({ key: 'todo-tag-0-bug' })
+    await ui.press({ key: 'todo-tag-1-bug' })
     expect(await ui.find({ type: 'Text', text: /Write docs/ })).toBeFalsy()
-    expect((await ui.find({ type: 'Text', text: /Fix login/ }))?.text).toBe('1. Fix login #bug #ios')
+    expect((await ui.find({ type: 'Text', text: /Fix login/ }))?.text).toBe('1 Fix login #bug #ios')
     // A tag in the filter row ends in ✕, and a tap there removes it; a row's tag has no ✕.
     expect((await ui.find({ key: 'todo-filter-bug' }))?.text).toBe('#bug ✕')
     // In the terminal, two cells between tags and a blank line under the block.
     expect(((await ui.find({ key: 'todo-filter-row' })) as any)?.props.gap).toBe(surface === 'terminal' ? 'md' : 'xs')
     expect(((await ui.find({ key: 'todo-search-block' })) as any)?.props.marginBottom).toBe(surface === 'terminal' ? 1 : 0)
-    expect((await ui.find({ key: 'todo-tag-0-bug' }))?.text).toBe('#bug')
+    expect((await ui.find({ key: 'todo-tag-1-bug' }))?.text).toBe('#bug')
     await ui.press({ key: 'todo-filter-bug' })
     await ui.press({ key: 'todo-filter-ios' })
     expect(await ui.find({ type: 'Text', text: /^Filter:$/ })).toBeFalsy()
@@ -689,17 +711,17 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.press({ key: 'todo-search-open' })
     expect(await ui.find({ key: 'todo-search-clear' })).toBeFalsy() // ✕ only while there is text
     await ui.input({ key: 'todo-search-0', text: 'POLISH', kind: 'change' })
-    expect((await ui.find({ type: 'Text', text: /Polish/ }))?.text).toBe('3. Polish #bug')
+    expect((await ui.find({ type: 'Text', text: /Polish/ }))?.text).toBe('3 Polish #bug')
     expect(await ui.find({ type: 'Text', text: /Fix login/ })).toBeFalsy()
     await ui.input({ key: 'todo-search-0', text: 'setup', kind: 'change' })
-    expect((await ui.find({ type: 'Text', text: /Write docs/ }))?.text).toBe('2. Write docs')
+    expect((await ui.find({ type: 'Text', text: /Write docs/ }))?.text).toBe('2 Write docs')
     // ✕ clears the text; the field stays open.
     await ui.press({ key: 'todo-search-clear' })
     expect(await ui.find({ key: 'todo-search-1' })).toBeTruthy()
     expect(await ui.find({ key: 'todo-search-clear' })).toBeFalsy()
     // ⌕ Search pressed again closes the field, and ends the search and the filter with it.
     await ui.input({ key: 'todo-search-1', text: 'docs', kind: 'change' })
-    await ui.press({ key: 'todo-tag-1-ios' })
+    await ui.press({ key: 'todo-tag-2-ios' })
     await ui.press({ key: 'todo-search-open' })
     expect(await ui.find({ key: 'todo-search-2' })).toBeFalsy()
     expect(await ui.find({ type: 'Text', text: /^Filter:$/ })).toBeFalsy()
@@ -709,8 +731,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.press({ key: 'todo-search-open' })
     await ui.input({ key: 'todo-search-2', text: 'login', kind: 'change' })
     await ui.input({ key: 'todo-add-0', text: 'New thing' })
-    expect((await ui.find({ type: 'Text', text: /New thing/ }))?.text).toBe('4. New thing')
-    expect(files.get(PATH)).toContain('## Empty\n- [ ] New thing\n')
+    expect((await ui.find({ type: 'Text', text: /New thing/ }))?.text).toBe('4 New thing')
+    expect(plain(files.get(PATH))).toContain('## Empty\n- [ ] New thing\n')
     expect(await ui.find({ key: 'todo-search-3' })).toBeFalsy()
     await ui.unmount()
   })
@@ -731,9 +753,9 @@ test('a worktree with no list yet offers its repo’s per-branch lists from befo
   // mv makes no folder, so the lists folder is made first.
   const moveAt = ran.findIndex(argv => argv[0] === 'mv')
   expect(ran.slice(0, moveAt).some(argv => argv.join(' ') === 'mkdir -p /home/me/ClaudeToDos')).toBe(true)
-  expect(files.get(HERE)).toBe('- [ ] From before\n')
+  expect(plain(files.get(HERE))).toBe('- [ ] From before\n')
   expect(files.has(OLD)).toBe(false)
-  expect((await ui.find({ type: 'Text', text: /From before/ }))?.text).toBe('1. From before')
+  expect((await ui.find({ type: 'Text', text: /From before/ }))?.text).toBe('1 From before')
   expect(await ui.find({ key: 'todo-old-/home/me/Documents/ClaudeToDos/app/main.md' })).toBeFalsy()
   await ui.unmount()
 })
@@ -747,7 +769,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await ui.find({ key: 'todo-hide' })).toBeTruthy()
     await ui.press({ key: 'todo-clear' })
     await ui.press({ key: 'todo-clear-all' })
-    expect(files.get(PATH)).toBe('- [ ] Open\n')
+    expect(plain(files.get(PATH))).toBe('- [ ] Open\n')
     await ui.unmount()
   })
 }
@@ -756,8 +778,8 @@ test('a file with Windows line endings reads', async ($, on) => {
   fakeHost(on, new Map([[PATH, '- [ ] One\r\n- [x] Two\r\n']]))
   await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: /One/ }))?.text).toBe('1. One')
-  expect((await ui.find({ type: 'Text', text: /Two/ }))?.text).toBe('2. Two')
+  expect((await ui.find({ type: 'Text', text: /One/ }))?.text).toBe('1 One')
+  expect((await ui.find({ type: 'Text', text: /Two/ }))?.text).toBe('2 Two')
   await ui.unmount()
 })
 
@@ -769,7 +791,7 @@ test('a failed read is tried again: the next look reads the unchanged file', asy
   broken.clear()
   await $.classic.Stop({ stop_hook_active: false })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: /One/ }))?.text).toBe('1. One')
+  expect((await ui.find({ type: 'Text', text: /One/ }))?.text).toBe('1 One')
   await ui.unmount()
 })
 
@@ -779,9 +801,9 @@ test('/todo open opens an existing file as it is; rm says what it removed', asyn
   const { ran } = fakeHost(on, files)
   await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
   expect((await $.command.run({ command: 'todo', args: 'open' })).text).toBe(`Opened ${PATH}`)
-  expect(files.get(PATH)).toBe(odd)
+  expect(plain(files.get(PATH))).toBe(odd)
   expect(ran.some(argv => argv[0] === 'open' && argv[1] === PATH)).toBe(true)
-  expect((await $.command.run({ command: 'todo', args: 'rm 2' })).text).toBe('Removed 2. Two')
+  expect((await $.command.run({ command: 'todo', args: 'rm 2' })).text).toBe('Removed todo 2 “Two”')
 })
 
 test('taking the keyboard looks at the file again, once that draw is done', async ($, on) => {
@@ -796,7 +818,7 @@ test('taking the keyboard looks at the file again, once that draw is done', asyn
   // A draw can't write state, so the look comes just after it.
   expect(await focused.find({ type: 'Text', text: /HooksError/ })).toBeFalsy()
   await clock.advance(1)
-  expect((await focused.find({ type: 'Text', text: /Two/ }))?.text).toBe('2. Two')
+  expect((await focused.find({ type: 'Text', text: /Two/ }))?.text).toBe('· Two')
   await focused.unmount()
 })
 
@@ -809,10 +831,10 @@ test('terminal: the search and add fields work side by side', async ($, on) => {
   await ui.input({ key: 'todo-search-0', text: 'alp', kind: 'change' })
   expect(await ui.find({ type: 'Text', text: /Beta/ })).toBeFalsy()
   await ui.input({ key: 'todo-add-0', text: 'Alpha two' })
-  expect(files.get(PATH)).toBe('- [ ] Alpha\n- [ ] Beta\n- [ ] Alpha two\n')
+  expect(plain(files.get(PATH))).toBe('- [ ] Alpha\n- [ ] Beta\n- [ ] Alpha two\n')
   // It matched the search, so the search stays.
   expect(await ui.find({ type: 'Text', text: /Beta/ })).toBeFalsy()
-  expect((await ui.find({ type: 'Text', text: /Alpha two/ }))?.text).toBe('3. Alpha two')
+  expect((await ui.find({ type: 'Text', text: /Alpha two/ }))?.text).toBe('3 Alpha two')
   await ui.unmount()
 })
 
@@ -823,7 +845,7 @@ test('every tag button is blue, text and border alike; in the title tags are pla
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   for (const tag of ['ui', 'desktop', 'terminal', 'tag']) {
-    expect(((await ui.find({ key: `todo-tag-0-${tag}-chip` })) as any)?.props.borderColor).toBe('ide')
+    expect(((await ui.find({ key: `todo-tag-1-${tag}-chip` })) as any)?.props.borderColor).toBe('ide')
     const texts = (await ui.findAll({ type: 'Text', text: new RegExp(`^#${tag}$`) })) as any[]
     expect(texts.length).toBe(1) // on its button only
     expect(texts[0].props.color).toBe('ide')
@@ -837,10 +859,10 @@ test('desktop: a group heading longer than a hover scope allows still draws, and
   fakeHost(on, files)
   await $.session.start({ cwd: '/src/app', surface: 'desktop', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await ui.find({ type: 'Text', text: /open one/ }))?.text).toBe('2. open one')
+  expect((await ui.find({ type: 'Text', text: /open one/ }))?.text).toBe('2 open one')
   await ui.press({ key: `todo-clear-group-${LONG}` })
   await ui.press({ key: 'todo-clear-all' })
-  expect(files.get(PATH)).toBe(`## ${LONG}\n- [ ] open one\n`)
+  expect(plain(files.get(PATH))).toBe(`## ${LONG}\n- [ ] open one\n`)
   await ui.unmount()
 })
 
@@ -872,7 +894,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
 for (const surface of ['terminal', 'desktop'] as const) {
   test(`${surface}: a press after the file changed acts on the item drawn, found by its text`, async ($, on) => {
     const files = new Map([[PATH, '- [ ] One\n- [ ] Two\n\n## Later\n- [ ] Three\n']])
-    fakeHost(on, files)
+    fakeHost(on, files, undefined, undefined, false)
     const toasts: string[] = []
     on('ui.toast', (_: any, e: any) => {
       toasts.push(JSON.stringify(e))
@@ -881,17 +903,19 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
     const ui = await $.ui.mount({ ...PANE, surface })
 
+    // Items written without ids (as Claude may) are found by their text.
     // An item lands on top after the draw: the box drawn for "One" still ticks One.
     files.set(PATH, '- [ ] New\n- [ ] One\n- [ ] Two\n\n## Later\n- [ ] Three\n')
-    await ui.press({ key: 'todo-0' })
-    expect(files.get(PATH)).toBe('- [ ] New\n- [x] One\n- [ ] Two\n\n## Later\n- [ ] Three\n')
+    await ui.press({ key: 'todo-n0' })
+    expect(plain(files.get(PATH))).toBe('- [ ] New\n- [x] One\n- [ ] Two\n\n## Later\n- [ ] Three\n')
     await ui.unmount()
 
-    // Drawn again, then moved to another group: Start still finds it, by its text alone.
+    // That press gave each an id. Drawn again, then moved to another group: Start finds it by its id.
+    expect(files.get(PATH)).toBe('<!-- todo-pane next-id: 5 -->\n- [ ] New ^1\n- [x] One ^2\n- [ ] Two ^3\n\n## Later\n- [ ] Three ^4\n')
     const again = await $.ui.mount({ ...PANE, surface })
-    files.set(PATH, '- [ ] New\n- [x] One\n\n## Later\n- [ ] Three\n- [ ] Two\n')
-    await again.press({ key: surface === 'desktop' ? 'todo-start-2' : 'todo-2' })
-    expect(files.get(PATH)).toBe(
+    files.set(PATH, '<!-- todo-pane next-id: 5 -->\n- [ ] New ^1\n- [x] One ^2\n\n## Later\n- [ ] Three ^4\n- [ ] Two ^3\n')
+    await again.press({ key: surface === 'desktop' ? 'todo-start-3' : 'todo-3' })
+    expect(plain(files.get(PATH))).toBe(
       surface === 'desktop'
         ? '- [ ] New\n- [x] One\n\n## Later\n- [ ] Three\n- [*] Two\n'
         : '- [ ] New\n- [x] One\n\n## Later\n- [ ] Three\n- [x] Two\n',
@@ -902,7 +926,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
   test(`${surface}: a press for an item gone, or now there twice, changes nothing and says so`, async ($, on) => {
     const files = new Map([[PATH, '- [ ] One\n- [ ] Two\n']])
-    fakeHost(on, files)
+    fakeHost(on, files, undefined, undefined, false)
     const toasts: string[] = []
     on('ui.toast', (_: any, e: any) => {
       toasts.push(JSON.stringify(e))
@@ -912,8 +936,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
 
     files.set(PATH, '- [ ] Two\n- [ ] Other\n')
-    await ui.press({ key: 'todo-0' })
-    expect(files.get(PATH)).toBe('- [ ] Two\n- [ ] Other\n')
+    await ui.press({ key: 'todo-n0' })
+    expect(plain(files.get(PATH))).toBe('- [ ] Two\n- [ ] Other\n')
     expect(toasts.length).toBe(1)
     expect(toasts[0]).toMatch(/One/)
     await ui.unmount()
@@ -921,8 +945,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     // The pane read the file again after saying so: "Two" is drawn at 0. Now it is there twice, neither at 0.
     const twice = await $.ui.mount({ ...PANE, surface })
     files.set(PATH, '- [ ] Other item\n- [ ] Two\n- [ ] Two\n')
-    await twice.press({ key: 'todo-0' })
-    expect(files.get(PATH)).toBe('- [ ] Other item\n- [ ] Two\n- [ ] Two\n')
+    await twice.press({ key: 'todo-n0' })
+    expect(plain(files.get(PATH))).toBe('- [ ] Other item\n- [ ] Two\n- [ ] Two\n')
     expect(toasts.length).toBe(2)
     expect(toasts[1]).toMatch(/Two/)
     await twice.unmount()
@@ -930,35 +954,33 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
   test(`${surface}: ▲ after the file changed moves the item drawn`, async ($, on) => {
     const files = new Map([[PATH, '- [ ] A\n- [ ] B\n- [ ] C\n']])
-    fakeHost(on, files)
+    fakeHost(on, files, undefined, undefined, false)
     await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
     const ui = await $.ui.mount({ ...PANE, surface })
     await ui.press({ key: 'todo-sort' })
     files.set(PATH, '- [ ] Z\n- [ ] A\n- [ ] B\n- [ ] C\n')
-    await ui.press({ key: 'todo-up-2' }) // drawn as C
-    expect(files.get(PATH)).toBe('- [ ] Z\n- [ ] A\n- [ ] C\n- [ ] B\n')
+    await ui.press({ key: 'todo-up-n2' }) // drawn as C
+    expect(plain(files.get(PATH))).toBe('- [ ] Z\n- [ ] A\n- [ ] C\n- [ ] B\n')
     await ui.unmount()
   })
 }
 
-test('/todo <verb> <n> means the item the pane showed as n, when the file changed since', async ($, on) => {
+test('/todo <verb> <id> means the item with that id, wherever it is in the file now; never a place', async ($, on) => {
   const files = new Map([[PATH, '- [ ] One\n- [ ] Two\n']])
   fakeHost(on, files)
   await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
-  // Changed after the pane last read it, and not read again before the command.
-  files.set(PATH, '- [ ] New\n- [ ] One\n- [ ] Two\n')
+  // Claude added an item on top, without an id, and left the counter out.
+  files.set(PATH, '- [ ] New\n- [ ] One ^1\n- [ ] Two ^2\n')
   const done = await $.command.run({ command: 'todo', args: 'done 2' })
-  expect(files.get(PATH)).toBe('- [ ] New\n- [ ] One\n- [x] Two\n')
-  // The reply gives its number in the file now.
-  expect(done.text).toBe('Done: 3. Two')
-  // Shown now as it is: numbers follow the file.
-  await $.command.run({ command: 'todo', args: 'rm 1' })
-  expect(files.get(PATH)).toBe('- [ ] One\n- [x] Two\n')
-  // Gone since it was shown: nothing removed.
-  files.set(PATH, '- [ ] Other\n- [x] Two\n')
+  // The write gives New the next id, and puts the counter back.
+  expect(files.get(PATH)).toBe('<!-- todo-pane next-id: 4 -->\n- [ ] New ^3\n- [ ] One ^1\n- [x] Two ^2\n')
+  expect(done.text).toBe('Done: todo 2 “Two”')
+  expect((await $.command.run({ command: 'todo', args: 'rm ^1' })).text).toBe('Removed todo 1 “One”')
+  expect(plain(files.get(PATH))).toBe('- [ ] New\n- [x] Two\n')
+  // A cleared id is never given again, and names nothing.
   const gone = await $.command.run({ command: 'todo', args: 'rm 1' })
-  expect(files.get(PATH)).toBe('- [ ] Other\n- [x] Two\n')
-  expect(gone.text).toMatch(/One/)
+  expect(gone.text).toBe('No todo 1.')
+  expect((await $.command.run({ command: 'todo', args: 'done Two' })).text).toMatch(/^Not an id/)
 })
 
 // A state change (tick, Start, Skip, Mark Done, /todo start|half|done|skip|reset) rewrites only the
@@ -990,9 +1012,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
     const ui = await $.ui.mount({ ...PANE, surface })
     const one = await ui.find({ type: 'Text', text: /One$/ })
-    const i = Number(String(one?.text).split('.')[0]) - 1
-    await ui.press({ key: `todo-${i}` })
-    expect(files.get(PATH)).toBe(HAND.replace('- [ ] One', '- [x] One'))
+    const id = String(one?.text).split(' ')[0]
+    await ui.press({ key: `todo-${id}` })
+    expect(plain(files.get(PATH))).toBe(HAND.replace('- [ ] One', '- [x] One'))
     await ui.unmount()
   })
 }
@@ -1003,10 +1025,10 @@ test('/todo state commands keep the file as written; starting one makes the curr
   await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
   // Numbers are the file's: One is 1, Three (the current one) is 3.
   const started = await $.command.run({ command: 'todo', args: 'start 1' })
-  expect(started.text).toBe('Current: 1. One')
-  expect(files.get(PATH)).toBe(HAND.replace('- [ ] One', '- [*] One').replace('- [*] Three', '- [/] Three'))
+  expect(started.text).toBe('Current: todo 1 “One”')
+  expect(plain(files.get(PATH))).toBe(HAND.replace('- [ ] One', '- [*] One').replace('- [*] Three', '- [/] Three'))
   await $.command.run({ command: 'todo', args: 'skip 1' })
-  expect(files.get(PATH)).toBe(HAND.replace('- [ ] One', '- [-] One').replace('- [*] Three', '- [/] Three'))
+  expect(plain(files.get(PATH))).toBe(HAND.replace('- [ ] One', '- [-] One').replace('- [*] Three', '- [/] Three'))
 })
 
 test('a state change keeps Windows line endings', async ($, on) => {
@@ -1014,27 +1036,18 @@ test('a state change keeps Windows line endings', async ($, on) => {
   fakeHost(on, files)
   await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
   await $.command.run({ command: 'todo', args: 'done 2' })
-  expect(files.get(PATH)).toBe('- [ ] One\r\n\r\n- [x] Two\r\n')
+  expect(plain(files.get(PATH))).toBe('- [ ] One\r\n\r\n- [x] Two\r\n')
 })
 
 // /todo append and /todo note change one line, or add one, and keep the rest as written.
-test('/todo append adds to the end of a title; a tag it has already is left out', async ($, on) => {
+test('/todo append is gone: /todo edit changes a title', async ($, on) => {
   const files = new Map([[PATH, HAND]])
   fakeHost(on, files)
   await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
-  const said = await $.command.run({ command: 'todo', args: 'append 1 due:12/12/26 #ux' })
-  expect(said.text).toBe('Appended to 1. One due:12/12/26 #ux')
-  expect(files.get(PATH)).toBe(HAND.replace('- [ ] One', '- [ ] One due:12/12/26 #ux'))
-  // #UX is there as #ux; #ios is new, and only it is added.
-  const again = await $.command.run({ command: 'todo', args: 'append 1 #UX #ios #ios' })
-  expect(again.text).toBe('Appended to 1. One due:12/12/26 #ux #ios (it had #UX already)')
-  expect(files.get(PATH)).toBe(HAND.replace('- [ ] One', '- [ ] One due:12/12/26 #ux #ios'))
-  // Nothing new: nothing is written.
-  const none = await $.command.run({ command: 'todo', args: 'append 1 #ios' })
-  expect(none.text).toBe('1. One due:12/12/26 #ux #ios has #ios already. Nothing was changed.')
-  expect(files.get(PATH)).toBe(HAND.replace('- [ ] One', '- [ ] One due:12/12/26 #ux #ios'))
-  expect((await $.command.run({ command: 'todo', args: 'append 1' })).text).toBe('Usage: /todo append <n> <text>')
-  expect((await $.command.run({ command: 'todo', args: 'append 9 x' })).text).toBe('No item 9.')
+  const said = await $.command.run({ command: 'todo', args: 'append 1 #ux' })
+  expect(said.text).toMatch(/^\/todo  /)
+  expect(said.text).not.toMatch(/append/)
+  expect(plain(files.get(PATH))).toBe(HAND)
 })
 
 test('/todo note adds a line under an item’s last note, indented as its first; a tag counts across both', async ($, on) => {
@@ -1042,11 +1055,11 @@ test('/todo note adds a line under an item’s last note, indented as its first;
   fakeHost(on, files)
   await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
   const said = await $.command.run({ command: 'todo', args: 'note 1 check hover #ux #UI' })
-  expect(said.text).toBe('Noted under 1. One #ui: check hover #ux (it had #UI already)')
-  expect(files.get(PATH)).toBe('## A\n- [ ] One #ui\n    first\n\n    second\n    check hover #ux\n\n- [ ] Two\n## B\n- [ ] Three\n')
+  expect(said.text).toBe('Noted under todo 1 “One #ui”: check hover #ux (it had #UI already)')
+  expect(plain(files.get(PATH))).toBe('## A\n- [ ] One #ui\n    first\n\n    second\n    check hover #ux\n\n- [ ] Two\n## B\n- [ ] Three\n')
   // No notes yet: two spaces, right under it; the heading after it stays where it is.
   await $.command.run({ command: 'todo', args: 'note 2 #ux' })
-  expect(files.get(PATH)).toContain('- [ ] Two\n  #ux\n## B\n')
+  expect(plain(files.get(PATH))).toContain('- [ ] Two\n  #ux\n## B\n')
 })
 
 test('/todo note on the file’s last line, with no newline after it', async ($, on) => {
@@ -1054,30 +1067,17 @@ test('/todo note on the file’s last line, with no newline after it', async ($,
   fakeHost(on, files)
   await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
   await $.command.run({ command: 'todo', args: 'note 1 more' })
-  expect(files.get(PATH)).toBe('- [ ] Last\n  more')
+  expect(plain(files.get(PATH))).toBe('- [ ] Last\n  more')
 })
 
-test('/todo append and note keep Windows line endings', async ($, on) => {
+test('/todo note and the ids it gives keep Windows line endings', async ($, on) => {
   const files = new Map([[PATH, '- [ ] One\r\n- [ ] Two\r\n']])
-  fakeHost(on, files)
+  fakeHost(on, files, undefined, undefined, false)
   await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
-  await $.command.run({ command: 'todo', args: 'append 1 #ux' })
   await $.command.run({ command: 'todo', args: 'note 1 why' })
-  expect(files.get(PATH)).toBe('- [ ] One #ux\r\n  why\r\n- [ ] Two\r\n')
+  expect(files.get(PATH)).toBe('<!-- todo-pane next-id: 3 -->\r\n- [ ] One ^1\r\n  why\r\n- [ ] Two ^2\r\n')
 })
 
-test('/todo append means the item the pane showed, when the file changed since', async ($, on) => {
-  const files = new Map([[PATH, '- [ ] One\n- [ ] Two\n']])
-  fakeHost(on, files)
-  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await ui.find({ type: 'Text', text: /^2\. Two$/ })).toBeTruthy()
-  // An item added on top behind the pane's back: 2 still means Two.
-  files.set(PATH, '- [ ] Zero\n- [ ] One\n- [ ] Two\n')
-  await $.command.run({ command: 'todo', args: 'append 2 #ux' })
-  expect(files.get(PATH)).toBe('- [ ] Zero\n- [ ] One\n- [ ] Two #ux\n')
-  await ui.unmount()
-})
 
 const GROUPS = '## Mixed\n- [x] apple\n- [x] apricot\n- [/] banana\n- [-] avocado\n- [ ] cherry\n\n## Nothing yet\n\n## Skipped\n- [-] almond\n'
 
@@ -1128,7 +1128,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect((await summaries(ui))[0]).toBe('2/4 done · 1 half-done · 1 skipped')
     // Kept per list file; the file itself doesn't change.
     expect(store.get(`collapsed ${PATH}`)?.value).toEqual(['Mixed'])
-    expect(files.get(PATH)).toBe(GROUPS)
+    expect(plain(files.get(PATH))).toBe(GROUPS)
 
     // A /clear empties the session's state: the fold is read back from the store.
     isCleared = true
@@ -1187,21 +1187,21 @@ test('[?] is a question: its own glyph, open, exclusive with current; NOW says w
   fakeHost(on, files)
   await $.session.start({ cwd: '/src/app', surface: 'desktop', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await ui.find({ key: 'todo-2' }))?.text).toBe('❓')
+  expect((await ui.find({ key: 'todo-3' }))?.text).toBe('❓')
   // Open: counted with what is left to do.
   expect((await summaries(ui))[0]).toBe('0/3 done · 1 question')
 
   // Starting a question replaces it; the old current item goes half-done.
   await $.command.run({ command: 'todo', args: 'start 3' })
-  expect(files.get(PATH)).toBe('## Work\n\n- [/] One\n- [ ] Two\n- [*] Three\n')
+  expect(plain(files.get(PATH))).toBe('## Work\n\n- [/] One\n- [ ] Two\n- [*] Three\n')
   // Asking about the current item empties NOW, and the pane says why.
   const asked = await $.command.run({ command: 'todo', args: 'ask 3' })
-  expect(asked.text).toBe('Question: 3. Three')
-  expect(files.get(PATH)).toBe('## Work\n\n- [/] One\n- [ ] Two\n- [?] Three\n')
-  expect((await ui.find({ type: 'Text', text: /^Nothing current/ }))?.text).toBe('Nothing current · 3 has a question')
+  expect(asked.text).toBe('Question: todo 3 “Three”')
+  expect(plain(files.get(PATH))).toBe('## Work\n\n- [/] One\n- [ ] Two\n- [?] Three\n')
+  expect((await ui.find({ type: 'Text', text: /^Nothing current/ }))?.text).toBe('Nothing current · todo 3 has a question')
   // A press on its box ticks it, as any open item.
-  await ui.press({ key: 'todo-2' })
-  expect(files.get(PATH)).toBe('## Work\n\n- [/] One\n- [ ] Two\n- [x] Three\n')
+  await ui.press({ key: 'todo-3' })
+  expect(plain(files.get(PATH))).toBe('## Work\n\n- [/] One\n- [ ] Two\n- [x] Three\n')
   await ui.unmount()
 })
 
@@ -1211,18 +1211,18 @@ test('a state’s character works as its command, on several items at once', asy
   await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
 
   const done = await $.command.run({ command: 'todo', args: 'x 1 3' })
-  expect(done.text).toBe('Done: 1. One · 3. Three')
+  expect(done.text).toBe('Done: todo 1 “One” · todo 3 “Three”')
   await $.command.run({ command: 'todo', args: '? 2' })
   await $.command.run({ command: 'todo', args: '* 4' })
-  expect(files.get(PATH)).toBe('- [x] One\n- [?] Two\n- [x] Three\n- [*] Four\n')
+  expect(plain(files.get(PATH))).toBe('- [x] One\n- [?] Two\n- [x] Three\n- [*] Four\n')
   await $.command.run({ command: 'todo', args: '/ 4' })
   await $.command.run({ command: 'todo', args: '- 2' })
   await $.command.run({ command: 'todo', args: 'o 1 3' })
-  expect(files.get(PATH)).toBe('- [ ] One\n- [-] Two\n- [ ] Three\n- [/] Four\n')
+  expect(plain(files.get(PATH))).toBe('- [ ] One\n- [-] Two\n- [ ] Three\n- [/] Four\n')
   // One bad number changes nothing.
   const bad = await $.command.run({ command: 'todo', args: 'x 1 9' })
-  expect(bad.text).toBe('No item 9.')
-  expect(files.get(PATH)).toBe('- [ ] One\n- [-] Two\n- [ ] Three\n- [/] Four\n')
+  expect(bad.text).toBe('No todo 9.')
+  expect(plain(files.get(PATH))).toBe('- [ ] One\n- [-] Two\n- [ ] Three\n- [/] Four\n')
   // Only one item is current at a time.
   expect((await $.command.run({ command: 'todo', args: '* 1 3' })).text).toMatch(/^Only one/)
 })
@@ -1247,8 +1247,8 @@ test('notes draw as markdown: headings bold, no tables, images as links; folded,
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   // Folded: the first line, its markers off.
   expect(await ui.find({ type: 'Text', text: 'Check the docs' })).toBeTruthy()
-  await ui.press({ key: 'todo-notes-0' })
-  expect((await ui.find({ key: 'todo-note-0' }))?.props.text).toBe(
+  await ui.press({ key: 'todo-notes-1' })
+  expect((await ui.find({ key: 'todo-note-1' }))?.props.text).toBe(
     [
       '- [ ] **Check** the [docs](https://example.com)',
       '**Why**',
@@ -1263,6 +1263,132 @@ test('notes draw as markdown: headings bold, no tables, images as links; folded,
     ].join('\n'),
   )
   // The file keeps what was written.
-  expect(files.get(PATH)).toBe(['- [ ] One', ...notes, ''].join('\n'))
+  expect(plain(files.get(PATH))).toBe(['- [ ] One', ...notes, ''].join('\n'))
+  await ui.unmount()
+})
+
+/** Collects toasts as text. */
+function toasts(on: any): string[] {
+  const said: string[] = []
+  on('ui.toast', (_: any, e: any) => {
+    said.push(e.text ?? JSON.stringify(e))
+    return { value: undefined }
+  })
+  return said
+}
+
+test('ids: an item Claude adds without one gets it at the end of the turn, in place; until then it shows ·', async ($, on) => {
+  const files = new Map([[PATH, '# Mine\n\n- [ ] One\n']])
+  fakeHost(on, files, undefined, undefined, false)
+  await $.session.start({ cwd: '/src/app', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  // The first look writes nothing: Claude may be editing the file.
+  expect((await ui.find({ type: 'Text', text: /One/ }))?.text).toBe('· One')
+  expect(files.get(PATH)).toBe('# Mine\n\n- [ ] One\n')
+  // The turn's end gives today's numbers as ids, and the counter under the title; every other byte stays.
+  await $.classic.Stop({ stop_hook_active: false })
+  expect(files.get(PATH)).toBe('# Mine\n<!-- todo-pane next-id: 2 -->\n\n- [ ] One ^1\n')
+  expect((await ui.find({ type: 'Text', text: /One/ }))?.text).toBe('1 One')
+  // Nothing missing: nothing written.
+  files.set(PATH, '# Mine\n<!-- todo-pane next-id: 2 -->\n\n- [ ] One ^1\n- [ ] Two\n  a note\n')
+  await $.classic.Stop({ stop_hook_active: false })
+  expect(files.get(PATH)).toBe('# Mine\n<!-- todo-pane next-id: 3 -->\n\n- [ ] One ^1\n- [ ] Two ^2\n  a note\n')
+  const after = files.get(PATH)
+  await $.classic.Stop({ stop_hook_active: false })
+  expect(files.get(PATH)).toBe(after)
+  await ui.unmount()
+})
+
+test('ids: never given twice; a lost counter comes back from the store; Clear Done keeps the counter', async ($, on) => {
+  const files = new Map([[PATH, '- [x] One\n- [x] Two\n']])
+  fakeHost(on, files)
+  const said = toasts(on)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'todo', args: 'clear' })
+  await $.command.run({ command: 'todo', args: 'add Three' })
+  expect(files.get(PATH)).toBe('<!-- todo-pane next-id: 4 -->\n- [ ] Three ^3\n')
+  // The counter line deleted by hand, and the item renumbered by hand: the store remembers 4.
+  files.set(PATH, '- [ ] Three ^1\n')
+  await $.command.run({ command: 'todo', args: 'add Four' })
+  expect(files.get(PATH)).toBe('<!-- todo-pane next-id: 5 -->\n- [ ] Three ^1\n- [ ] Four ^4\n')
+  expect(said.some(text => /counter/.test(text))).toBe(true)
+  // An id typed by hand past the counter moves it on.
+  files.set(PATH, '<!-- todo-pane next-id: 5 -->\n- [ ] Three ^1\n- [ ] Four ^4\n- [ ] Nine ^9\n- [ ] New\n')
+  await $.command.run({ command: 'todo', args: 'done 9' })
+  expect(files.get(PATH)).toBe('<!-- todo-pane next-id: 11 -->\n- [ ] Three ^1\n- [ ] Four ^4\n- [x] Nine ^9\n- [ ] New ^10\n')
+})
+
+test('ids: of two items with one id, the one the pane showed keeps it; the copy gets the next', async ($, on) => {
+  const files = new Map([[PATH, '- [ ] One\n- [ ] Two\n']])
+  fakeHost(on, files)
+  const said = toasts(on)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  // A copied line, put above the one it came from, its title changed.
+  files.set(PATH, '<!-- todo-pane next-id: 3 -->\n- [ ] One again ^1\n- [ ] One ^1\n- [ ] Two ^2\n')
+  await ui.press({ key: 'todo-1' })
+  expect(files.get(PATH)).toBe('<!-- todo-pane next-id: 4 -->\n- [ ] One again ^3\n- [x] One ^1\n- [ ] Two ^2\n')
+  expect(said).toContain('Two items had id 1; the copy is now 3.')
+  await ui.unmount()
+})
+
+test('/todo add ^n picks a free id up to the next one; Obsidian’s ^abc stays in the title', async ($, on) => {
+  const files = new Map([[PATH, '- [ ] One\n- [ ] Two\n- [ ] Three\n']])
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'todo', args: 'rm 2' })
+  expect((await $.command.run({ command: 'todo', args: 'add Again ^2' })).text).toBe('Added: todo 2 “Again”')
+  expect((await $.command.run({ command: 'todo', args: 'add Taken ^3' })).text).toMatch(/^todo 3 is taken/)
+  expect((await $.command.run({ command: 'todo', args: 'add Far ^5' })).text).toBe('The next id is 4; ^5 is past it.')
+  expect((await $.command.run({ command: 'todo', args: 'add Next ^4' })).text).toBe('Added: todo 4 “Next”')
+  await $.command.run({ command: 'todo', args: 'add See ^abc' })
+  expect(plain(files.get(PATH))).toBe('- [ ] One\n- [ ] Three\n- [ ] Again\n- [ ] Next\n- [ ] See ^abc\n')
+  expect(files.get(PATH)!.endsWith('- [ ] See ^abc ^5\n')).toBe(true)
+})
+
+test('/todo mv puts an item just before or after another, or at a group’s end or top; a bare number is refused', async ($, on) => {
+  const files = new Map([[PATH, '## A\n- [ ] a1\n- [ ] a2\n\n## B\n- [ ] b1\n- [ ] b2\n']])
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  expect((await $.command.run({ command: 'todo', args: 'mv 1 >4' })).text).toBe('Moved todo 1 “a1” after todo 4.')
+  expect(plain(files.get(PATH))).toBe('## A\n- [ ] a2\n\n## B\n- [ ] b1\n- [ ] b2\n- [ ] a1\n')
+  await $.command.run({ command: 'todo', args: 'mv 4 <3' })
+  expect(plain(files.get(PATH))).toBe('## A\n- [ ] a2\n\n## B\n- [ ] b2\n- [ ] b1\n- [ ] a1\n')
+  await $.command.run({ command: 'todo', args: 'mv 1 @a!' })
+  expect(plain(files.get(PATH))).toBe('## A\n- [ ] a1\n- [ ] a2\n\n## B\n- [ ] b2\n- [ ] b1\n')
+  await $.command.run({ command: 'todo', args: 'mv! 3' })
+  expect(plain(files.get(PATH))).toBe('## A\n- [ ] a1\n- [ ] a2\n\n## B\n- [ ] b1\n- [ ] b2\n')
+  await $.command.run({ command: 'todo', args: 'mv! 4 @a' })
+  expect(plain(files.get(PATH))).toBe('## A\n- [ ] b2\n- [ ] a1\n- [ ] a2\n\n## B\n- [ ] b1\n')
+  const bare = await $.command.run({ command: 'todo', args: 'mv 1 2' })
+  expect(bare.text).toBe('Write <2 to put it just before todo 2, or >2 just after it.')
+  expect((await $.command.run({ command: 'todo', args: 'mv 1 <7' })).text).toBe('No todo 7.')
+})
+
+test('/todo renumber asks first, then gives 1, 2, 3… in file order and starts the counter again', async ($, on) => {
+  const files = new Map([[PATH, '- [ ] One\n- [ ] Two\n- [ ] Three\n']])
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'todo', args: 'rm 1' })
+  await $.command.run({ command: 'todo', args: 'mv 3 <2' })
+  expect(files.get(PATH)).toBe('<!-- todo-pane next-id: 4 -->\n- [ ] Three ^3\n- [ ] Two ^2\n')
+  const asked = await $.command.run({ command: 'todo', args: 'renumber' })
+  expect(asked.text).toMatch(/will point at different items/)
+  expect(files.get(PATH)).toBe('<!-- todo-pane next-id: 4 -->\n- [ ] Three ^3\n- [ ] Two ^2\n')
+  await $.command.run({ command: 'todo', args: 'renumber yes' })
+  expect(files.get(PATH)).toBe('<!-- todo-pane next-id: 3 -->\n- [ ] Three ^1\n- [ ] Two ^2\n')
+  // The store's copy started again too.
+  await $.command.run({ command: 'todo', args: 'add Four' })
+  expect(files.get(PATH)!.endsWith('- [ ] Four ^3\n')).toBe(true)
+})
+
+test('search finds an item by its id, as 12 or ^12', async ($, on) => {
+  fakeHost(on, new Map([[PATH, '- [ ] One\n- [ ] Two\n- [ ] Twelve\n']]))
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'todo-search-open' })
+  await ui.input({ key: 'todo-search-0', text: '^2', kind: 'change' })
+  expect(await ui.find({ type: 'Text', text: /Two/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /One/ })).toBeFalsy()
   await ui.unmount()
 })
