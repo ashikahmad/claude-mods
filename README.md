@@ -8,7 +8,7 @@ The screenshots show a made-up demo project.
 
 ## todo-pane
 
-A TODO checklist for each folder, beside the chat, with tags and search. The list is plain
+A TODO checklist for each folder, beside the chat, with stable ids, markdown notes, tags and search. The list is plain
 markdown kept outside the folder; Claude can read and update it too. [More about todo-pane →](docs/todo-pane.md)
 
 <table>
