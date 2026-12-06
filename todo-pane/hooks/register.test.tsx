@@ -1392,3 +1392,61 @@ test('search finds an item by its id, as 12 or ^12', async ($, on) => {
   expect(await ui.find({ type: 'Text', text: /One/ })).toBeFalsy()
   await ui.unmount()
 })
+
+/** A prompt box: what it holds, and each fill. */
+function promptBox(on: any, held = '') {
+  const box = { text: held, fills: [] as string[] }
+  on('prompt.read', () => ({ value: { text: box.text, cursor: box.text.length } }))
+  on('prompt.fill', (_: any, e: any) => {
+    box.fills.push(e.text)
+    box.text = e.text
+    return { isFilled: true }
+  })
+  return box
+}
+
+test('/todo edit <id> puts the item in an empty prompt box; sent back, it replaces the title and notes', async ($, on) => {
+  const files = new Map([[PATH, '- [/] One\n- [ ] Two #ux\n      first\n        - nested\n\n      after a gap\n- [ ] Three\n']])
+  fakeHost(on, files)
+  const box = promptBox(on)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+
+  expect((await $.command.run({ command: 'todo', args: 'edit 2' })).text).toBe('todo 2 is in the prompt box: change it and send it.')
+  // The shared indent is off; the nested list keeps its own.
+  expect(box.fills).toEqual(['/todo edit 2 Two #ux\nfirst\n  - nested\n\nafter a gap'])
+  // Sent as it was: nothing changes.
+  expect((await $.command.run({ command: 'todo', args: box.text.slice('/todo '.length) })).text).toBe('todo 2: nothing changed.')
+
+  // A new title, a note changed, one removed; the rest of the file as it was, the state and id kept.
+  const said = await $.command.run({ command: 'todo', args: 'edit 2 Two, renamed #ux\nfirst, changed\n  - nested\n\n' })
+  expect(said.text).toBe('todo 2: title, 2 notes, 1 removed.')
+  expect(plain(files.get(PATH))).toBe('- [/] One\n- [ ] Two, renamed #ux\n  first, changed\n    - nested\n- [ ] Three\n')
+  expect(files.get(PATH)).toContain('- [ ] Two, renamed #ux ^2\n')
+
+  // No line break: all of it is the title, and the notes go.
+  expect((await $.command.run({ command: 'todo', args: 'edit 2 Just a title' })).text).toBe('todo 2: title, 0 notes, 2 removed.')
+  expect(plain(files.get(PATH))).toBe('- [/] One\n- [ ] Just a title\n- [ ] Three\n')
+
+  // An id can't be changed this way; ^ elsewhere in a title is plain text.
+  expect((await $.command.run({ command: 'todo', args: 'edit 2 Moved ^7' })).text).toMatch(/^An item’s id can’t be edited/)
+  await $.command.run({ command: 'todo', args: 'edit 1 Raise x^2 by one' })
+  expect(files.get(PATH)).toContain('- [/] Raise x^2 by one ^1\n')
+
+  // A box with text in it is left alone.
+  box.text = 'half a thought'
+  expect((await $.command.run({ command: 'todo', args: 'edit 1' })).text).toMatch(/^The prompt box has text in it/)
+  expect(box.text).toBe('half a thought')
+  expect((await $.command.run({ command: 'todo', args: 'edit 9' })).text).toBe('No todo 9.')
+})
+
+test('desktop: ✎ Edit on hover puts the item in the prompt box, giving it an id first if it has none', async ($, on) => {
+  const files = new Map([[PATH, '- [ ] One\n  why\n']])
+  fakeHost(on, files, undefined, undefined, false)
+  const box = promptBox(on)
+  await $.session.start({ cwd: '/src/app', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'todo-edit-n0' })
+  expect(files.get(PATH)).toBe('<!-- todo-pane next-id: 2 -->\n- [ ] One ^1\n  why\n')
+  expect(box.fills).toEqual(['/todo edit 1 One\nwhy'])
+  await ui.unmount()
+})

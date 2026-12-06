@@ -742,6 +742,23 @@ const USAGE = [
   '/todo help                what each state and command does',
 ].join('\n')
 
+/**
+ * Puts an item in the prompt box, to change and send back: `/todo edit 12 <title>` on the first line,
+ * its notes under it, one line each, their shared indent removed. Only an empty box is filled, so
+ * nothing typed is lost.
+ */
+async function fillEdit($: EngineInterface, id: number): Promise<string> {
+  const place = await locate($)
+  const doc = (await $.fs.exists(place.path)) ? parse(await $.fs.read(place.path)) : undefined
+  const item = doc?.items.find(other => other.id === id)
+  if (!item) return `No todo ${id}.`
+  if ((await $.prompt.read()).text.trim() !== '') return 'The prompt box has text in it: clear it, then edit again.'
+  const draft = [`/todo edit ${id} ${item.text}`, ...allNotes(item, true)].join('\n')
+  const filled = await $.prompt.fill({ text: draft })
+  if (!filled.isFilled) return `Couldn’t fill the prompt box. Send this, changed:\n${draft}`
+  return `todo ${id} is in the prompt box: change it and send it.`
+}
+
 /** How a toast or a reply names an item: by its id, its title quoted. */
 const named = (item: TodoItem) => `todo ${item.id ?? '·'} “${item.text}”`
 
@@ -878,16 +895,42 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
       return said || `Moved ${named(moved!)} ${where}.`
     }
     case 'edit': {
+      const usage = 'Usage: /todo edit <id>, then change the item in the prompt box and send it'
+      const id = idIn(rest[0])
+      if (id === undefined) return usage
+      // The text after the id, its line breaks kept: the first line is the title, every later one a note.
+      const body = text.slice(rest[0]!.length).replace(/^[ \t]+/, '')
+      if (body.trim() === '') return fillEdit($, id)
+      const [first = '', ...after] = body.split(/\r?\n/)
+      const title = first.trim()
+      if (!title) return 'An item needs a title: the first line after the id.'
+      if (ID.test(` ${title}`)) return 'An item’s id can’t be edited. Leave the ^n off the title.'
+      while (after.length > 0 && after[after.length - 1]!.trim() === '') after.pop()
+      // Indented again, so a nested list or a code fence keeps its shape, and no line reads as an item or a heading.
+      const notes = after.map(line => (line.trim() === '' ? '' : `  ${line.replace(/\s+$/, '')}`))
       let item: TodoItem | undefined
-      const said = await change($, doc => {
+      let summary = ''
+      const said = await changeLines($, (doc, lines) => {
         const i = numbered(rest[0], doc)
-        const name = text.slice((rest[0] ?? '').length).trim()
-        if (!name || idIn(rest[0]) === undefined) return 'Usage: /todo edit <id> <text>'
         if (typeof i === 'string') return i
         item = doc.items[i]!
-        item.text = name
+        const n = doc.lineOf?.get(item)
+        if (n === undefined || !ITEM.test(lines[n]!.replace(/\r$/, ''))) throw new Error(`line of “${item.text}” not found`)
+        const cr = lines[n]!.endsWith('\r') ? '\r' : ''
+        const had = item.notes.filter(note => note.trim() !== '').length
+        const has = notes.filter(note => note !== '').length
+        const sameNotes = allNotes(item, true).join('\n') === after.map(line => line.replace(/\s+$/, '')).join('\n') && had === has
+        const parts = [
+          ...(title !== item.text ? ['title'] : []),
+          ...(sameNotes ? [] : [`${has} ${has === 1 ? 'note' : 'notes'}`]),
+          ...(has < had ? [`${had - has} removed`] : []),
+        ]
+        summary = parts.length > 0 ? parts.join(', ') : 'nothing changed'
+        if (parts.length === 0) return
+        lines.splice(n, item.notes.length + 1, `- [${item.state}] ${title} ^${item.id}${cr}`, ...notes.map(note => note + cr))
+        item = { ...item, text: title }
       })
-      return said || `Renamed ${named(item!)}.`
+      return said || `todo ${item!.id}: ${summary}.`
     }
     case 'note': {
       // It adds one line, and leaves the rest of the file as written.
@@ -1170,6 +1213,29 @@ export const register: Register = (on, options) => {
             setState(doc.items[at], to(doc.items[at].state), doc)
           }),
         )
+      }
+    }
+    /**
+     * ✎ Edit: the item into the prompt box, as /todo edit does. One drawn before it had an id gets its
+     * id first, so the box names it by one.
+     */
+    const edit = (i: number) => {
+      const seen = seenAt(i)
+      return async () => {
+        let id = seen?.id
+        if (id === undefined) {
+          let found: number | undefined
+          const said = await changeLines($, doc => {
+            const at = pick(doc, i, seen)
+            if (typeof at === 'string') return at
+            found = doc.items[at]!.id
+          })
+          if (said) return say(said)
+          id = found
+        }
+        if (id === undefined) return
+        const said = await fillEdit($, id)
+        if (!said.startsWith(`todo ${id} is in`)) await say(said)
       }
     }
     const query = await read($, search)
@@ -1723,18 +1789,27 @@ export const register: Register = (on, options) => {
                         </Button>
                       </Box>
                     )}
-                    {!sorting && canHover && !isDone && !isNow && (
+                    {!sorting && canHover && (
                       <Box flexShrink={0} flexDirection="row" display="none" hover={{ scope: `todo-row-${key}`, display: 'flex' }}>
-                        <Button key={`todo-skip-${key}`} plain onPress={set(i, () => '-')}>
+                        <Button key={`todo-edit-${key}`} plain onPress={edit(i)}>
                           <Text size="caption" dimColor>
-                            {'⏭ Skip  '}
+                            {'✎ Edit  '}
                           </Text>
                         </Button>
-                        <Button key={`todo-start-${key}`} plain onPress={set(i, () => '*')}>
-                          <Text size="caption" color="claude">
-                            ▶ Start
-                          </Text>
-                        </Button>
+                        {!isDone && !isNow && (
+                          <Button key={`todo-skip-${key}`} plain onPress={set(i, () => '-')}>
+                            <Text size="caption" dimColor>
+                              {'⏭ Skip  '}
+                            </Text>
+                          </Button>
+                        )}
+                        {!isDone && !isNow && (
+                          <Button key={`todo-start-${key}`} plain onPress={set(i, () => '*')}>
+                            <Text size="caption" color="claude">
+                              ▶ Start
+                            </Text>
+                          </Button>
+                        )}
                       </Box>
                     )}
                   </Box>
