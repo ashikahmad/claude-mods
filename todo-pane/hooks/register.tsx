@@ -9,7 +9,7 @@ import type { ClearScope, Collapsed, TodoItem, TodoState, TodoView } from '../ty
 //
 //   - [ ] to do         - [*] current (one at a time)
 //   - [/] half-done     - [x] done
-//   - [-] skipped (won't do)
+//   - [?] question      - [-] skipped (won't do)
 //
 // Order is priority. `## Name` headings group the items under them, and `#tag` in an item's
 // text tags it. Lines indented under an item are its notes. The engine watches the list and its
@@ -57,7 +57,7 @@ const DESKTOP_BUTTON_INSET = -0.5
 /** The desktop's gap above an item's tag line, in lines of its code font: a little less than `xs`. */
 const TAG_LINE_GAP = 0.15
 
-const ITEM = /^- \[([ xX*/-])\] ?(.*)$/
+const ITEM = /^- \[([ xX*/?-])\] ?(.*)$/
 const GROUP = /^##\s+(.*?)\s*$/
 /** A tag: `#` and a letter, after a space or at the start; `#123` (an issue) is not one. */
 const TAG = /(^|\s)#([A-Za-z][\w-]*)/g
@@ -81,7 +81,9 @@ function progressSvg(fraction: number): string {
   )
 }
 
-const GLYPH: Record<TodoState, string> = { ' ': '⬜', '*': '▶️', '/': '⏸️', x: '✅', '-': '⏭️' }
+const GLYPH: Record<TodoState, string> = { ' ': '⬜', '*': '▶️', '/': '⏸️', '?': '❓', x: '✅', '-': '⏭️' }
+/** Each state's name, as toasts and help say it. */
+const STATE_NAME: Record<TodoState, string> = { ' ': 'To do', '*': 'Current', '/': 'Half-done', '?': 'Question', x: 'Done', '-': 'Skipped' }
 /** Done or skipped: nothing left to do. Hide and Clear treat both alike. */
 const isClosed = (state: TodoState) => state === 'x' || state === '-'
 
@@ -188,7 +190,7 @@ function header(place: Place): string[] {
     `# TODO · ${baseName(place.folder)}`,
     '',
     `Folder: ${place.folder}`,
-    'States: `[ ]` to do · `[*]` current · `[/]` half-done · `[x]` done · `[-]` skipped. Order is priority.',
+    'States: `[ ]` to do · `[*]` current · `[/]` half-done · `[?]` question · `[x]` done · `[-]` skipped. Order is priority.',
     '`## Name` headings group items; `#tag` in an item tags it.',
   ]
 }
@@ -562,14 +564,14 @@ function clearDone(doc: Doc, group: string | undefined, keep: number): number {
 }
 
 /** A press on a box ticks it as a checkbox does: anything open → done, done or skipped → to do. */
-const TICK: Record<TodoState, TodoState> = { ' ': 'x', '*': 'x', '/': 'x', x: ' ', '-': ' ' }
+const TICK: Record<TodoState, TodoState> = { ' ': 'x', '*': 'x', '/': 'x', '?': 'x', x: ' ', '-': ' ' }
 
 const USAGE = [
   '/todo                     open the pane',
   '/todo add [@group] <text> add at the end of a group, the last one by default (add! puts it on top)',
   '/todo group <name>        add a group',
-  '/todo start <n>           make it current (the current one becomes half-done)',
-  '/todo half|done|skip|reset <n>  set its state (skip: won’t do)',
+  '/todo start <n>           make it current (the current one becomes half-done); also /todo * <n>',
+  '/todo half|ask|done|skip|reset <n> [<n>…]  set the state of one or more; also / ? x - o',
   '/todo mv <n> <to>|@group  move it to a place (priority) or to the end of a group',
   '/todo edit <n> <text>     rename it',
   '/todo append <n> <text>   add to the end of its title (a #tag it has already is left out)',
@@ -594,7 +596,10 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
     return pick(doc, n - 1, shown.path ? shown.items[n - 1] : undefined)
   }
   const noGroup = (word: string, doc: Doc) => `No group "${word}". Groups: ${doc.groups.join(', ') || 'none'}.`
-  const states: Record<string, TodoState> = { start: '*', half: '/', done: 'x', skip: '-', reset: ' ' }
+  const states: Record<string, TodoState> = {
+    start: '*', half: '/', ask: '?', done: 'x', skip: '-', reset: ' ',
+    '*': '*', '/': '/', '?': '?', x: 'x', X: 'x', '-': '-', o: ' ',
+  }
 
   switch (verb) {
     case '':
@@ -626,19 +631,34 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
     }
     case 'start':
     case 'half':
+    case 'ask':
     case 'done':
     case 'skip':
-    case 'reset': {
-      let title = ''
-      let at = 0
+    case 'reset':
+    case '*':
+    case '/':
+    case '?':
+    case 'x':
+    case 'X':
+    case '-':
+    case 'o': {
+      const to = states[verb]!
+      if (rest.length === 0) return `Usage: /todo ${verb} <n> [<n>…]`
+      if (to === '*' && rest.length > 1) return 'Only one item can be current: /todo start <n>'
+      const names: string[] = []
       const said = await changeStates($, doc => {
-        const i = numbered(rest[0], doc)
-        if (typeof i === 'string') return i
-        title = doc.items[i].text
-        at = i
-        setState(doc.items[i], states[verb], doc)
+        const picked: number[] = []
+        for (const word of rest) {
+          const i = numbered(word, doc)
+          if (typeof i === 'string') return i
+          if (!picked.includes(i)) picked.push(i)
+        }
+        for (const i of picked) {
+          names.push(`${i + 1}. ${doc.items[i]!.text}`)
+          setState(doc.items[i]!, to, doc)
+        }
       })
-      return said || `${verb}: ${at + 1}. ${title}`
+      return said || `${STATE_NAME[to]}: ${names.join(' · ')}`
     }
     case 'mv': {
       const said = await change($, doc => {
@@ -836,7 +856,7 @@ export const register: Register = (on, options) => {
           scope: 'session' as const,
           text: [
             `The user keeps a TODO list for this folder at ${current.path} (markdown, shown in a side pane).`,
-            'States: `- [ ]` to do, `- [*]` current (at most one), `- [/]` half-done, `- [x]` done, `- [-]` skipped (won’t do). Order is priority; `## Name` headings group the items under them; `#tag` in an item tags it; lines indented under an item are its notes.',
+            'States: `- [ ]` to do, `- [*]` current (at most one), `- [/]` half-done, `- [?]` question (needs a review, or has a question or a doubt to settle), `- [x]` done, `- [-]` skipped (won’t do). Order is priority; `## Name` headings group the items under them; `#tag` in an item tags it; lines indented under an item are its notes.',
             'Read it when the user asks about their tasks or progress. Edit it when the user asks you to add, change, tick or reorder items; keep the format and everything you do not change as it is.',
             'When you work on items from this list, keep it current as you go: mark the item you start `[*]`, tick it `[x]` when it is done (`[/]` if left half-done), and add short notes for what you found, as each step finishes rather than only at the end.',
           ].join('\n'),
@@ -920,6 +940,7 @@ export const register: Register = (on, options) => {
       const statuses = [
         ...(isFiltering && done > 0 ? [`${done} done`] : []),
         ...(count('/') > 0 ? [`${count('/')} half-done`] : []),
+        ...(count('?') > 0 ? [`${count('?')} ${count('?') === 1 ? 'question' : 'questions'}`] : []),
         ...(count('-') > 0 ? [`${count('-')} skipped`] : []),
         ...(hidden > 0 ? [`${hidden} done hidden`] : []),
       ]
@@ -1095,6 +1116,10 @@ export const register: Register = (on, options) => {
         <Progress label="Progress" value={done} max={counted} valueText={`${done} of ${counted} done`} color="success" />
       ))
 
+    // With nothing current, why: the first item waiting on a question, or how many are.
+    const questions = current.items.flatMap((item, i) => (item.state === '?' ? [i] : []))
+    const questionNote =
+      questions.length === 0 ? '' : questions.length === 1 ? ` · ${questions[0]! + 1} has a question` : ` · ${questions.length} questions`
     // The desktop app's minimized pane: a glance, no controls (clicks may not reach it).
     if (e.props.placement === 'widget') {
       const nowItem = current.items[now]
@@ -1107,7 +1132,7 @@ export const register: Register = (on, options) => {
               {mark('*')} <Text dimColor tabular>{`${now + 1}. `}</Text>{nowItem.text}
             </Text>
           ) : (
-            <Text dimColor>Nothing in progress</Text>
+            <Text dimColor>{`Nothing in progress${questionNote}`}</Text>
           )}
           {upNext && (
             <Text size="caption" dimColor wrap="truncate-end">
@@ -1228,6 +1253,10 @@ export const register: Register = (on, options) => {
             {description(nowItem, 'now')}
             {tagLine(nowItem, 'now')}
           </Box>
+        )}
+
+        {!nowItem && questions.length > 0 && (
+          <Text key="todo-now-none" size="caption" dimColor>{`Nothing current${questionNote}`}</Text>
         )}
 
         {/* How far along, and what to do with the list as a whole. */}

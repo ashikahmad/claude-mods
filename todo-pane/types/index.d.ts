@@ -1,5 +1,8 @@
-/** `[ ]` to do, `[*]` current (one at a time), `[/]` half-done, `[x]` done, `[-]` skipped (won't do). */
-export type TodoState = ' ' | '*' | '/' | 'x' | '-'
+/**
+ * `[ ]` to do, `[*]` current (one at a time), `[/]` half-done, `[?]` question (needs a review or an
+ * answer), `[x]` done, `[-]` skipped (won't do).
+ */
+export type TodoState = ' ' | '*' | '/' | '?' | 'x' | '-'
 
 export type TodoItem = {
   state: TodoState

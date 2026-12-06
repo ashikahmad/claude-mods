@@ -17,7 +17,7 @@ const PANE = {
 } as const
 
 /** The muted summary under each group's title, in order. */
-const SUMMARY = /^(Empty|No match here|\d+\/\d+ done|\d+ of \d+ match|\d+ (skipped|half-done|done hidden))/
+const SUMMARY = /^(Empty|No match here|\d+\/\d+ done|\d+ of \d+ match|\d+ (skipped|half-done|questions?|done hidden))/
 async function summaries(ui: any): Promise<string[]> {
   return ((await ui.findAll({ type: 'Text', text: SUMMARY })) as any[]).map(t => t.text)
 }
@@ -946,7 +946,7 @@ test('/todo <verb> <n> means the item the pane showed as n, when the file change
   const done = await $.command.run({ command: 'todo', args: 'done 2' })
   expect(files.get(PATH)).toBe('- [ ] New\n- [ ] One\n- [x] Two\n')
   // The reply gives its number in the file now.
-  expect(done.text).toBe('done: 3. Two')
+  expect(done.text).toBe('Done: 3. Two')
   // Shown now as it is: numbers follow the file.
   await $.command.run({ command: 'todo', args: 'rm 1' })
   expect(files.get(PATH)).toBe('- [ ] One\n- [x] Two\n')
@@ -999,7 +999,7 @@ test('/todo state commands keep the file as written; starting one makes the curr
   await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
   // Numbers are the file's: One is 1, Three (the current one) is 3.
   const started = await $.command.run({ command: 'todo', args: 'start 1' })
-  expect(started.text).toBe('start: 1. One')
+  expect(started.text).toBe('Current: 1. One')
   expect(files.get(PATH)).toBe(HAND.replace('- [ ] One', '- [*] One').replace('- [*] Three', '- [/] Three'))
   await $.command.run({ command: 'todo', args: 'skip 1' })
   expect(files.get(PATH)).toBe(HAND.replace('- [ ] One', '- [-] One').replace('- [*] Three', '- [/] Three'))
@@ -1176,4 +1176,49 @@ test('a store that can\u2019t be written still folds the group for the session',
   await ui.press({ key: 'todo-fold-0' })
   expect(await ui.find({ type: 'Text', text: /cherry/ })).toBeFalsy()
   await ui.unmount()
+})
+
+test('[?] is a question: its own glyph, open, exclusive with current; NOW says why it is empty', async ($, on) => {
+  const files = new Map([[PATH, '## Work\n\n- [*] One\n- [ ] Two\n- [?] Three\n']])
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ key: 'todo-2' }))?.text).toBe('❓')
+  // Open: counted with what is left to do.
+  expect((await summaries(ui))[0]).toBe('0/3 done · 1 question')
+
+  // Starting a question replaces it; the old current item goes half-done.
+  await $.command.run({ command: 'todo', args: 'start 3' })
+  expect(files.get(PATH)).toBe('## Work\n\n- [/] One\n- [ ] Two\n- [*] Three\n')
+  // Asking about the current item empties NOW, and the pane says why.
+  const asked = await $.command.run({ command: 'todo', args: 'ask 3' })
+  expect(asked.text).toBe('Question: 3. Three')
+  expect(files.get(PATH)).toBe('## Work\n\n- [/] One\n- [ ] Two\n- [?] Three\n')
+  expect((await ui.find({ type: 'Text', text: /^Nothing current/ }))?.text).toBe('Nothing current · 3 has a question')
+  // A press on its box ticks it, as any open item.
+  await ui.press({ key: 'todo-2' })
+  expect(files.get(PATH)).toBe('## Work\n\n- [/] One\n- [ ] Two\n- [x] Three\n')
+  await ui.unmount()
+})
+
+test('a state’s character works as its command, on several items at once', async ($, on) => {
+  const files = new Map([[PATH, '- [ ] One\n- [ ] Two\n- [ ] Three\n- [ ] Four\n']])
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+
+  const done = await $.command.run({ command: 'todo', args: 'x 1 3' })
+  expect(done.text).toBe('Done: 1. One · 3. Three')
+  await $.command.run({ command: 'todo', args: '? 2' })
+  await $.command.run({ command: 'todo', args: '* 4' })
+  expect(files.get(PATH)).toBe('- [x] One\n- [?] Two\n- [x] Three\n- [*] Four\n')
+  await $.command.run({ command: 'todo', args: '/ 4' })
+  await $.command.run({ command: 'todo', args: '- 2' })
+  await $.command.run({ command: 'todo', args: 'o 1 3' })
+  expect(files.get(PATH)).toBe('- [ ] One\n- [-] Two\n- [ ] Three\n- [/] Four\n')
+  // One bad number changes nothing.
+  const bad = await $.command.run({ command: 'todo', args: 'x 1 9' })
+  expect(bad.text).toBe('No item 9.')
+  expect(files.get(PATH)).toBe('- [ ] One\n- [-] Two\n- [ ] Three\n- [/] Four\n')
+  // Only one item is current at a time.
+  expect((await $.command.run({ command: 'todo', args: '* 1 3' })).text).toMatch(/^Only one/)
 })
