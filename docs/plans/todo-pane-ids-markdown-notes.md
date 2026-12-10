@@ -49,6 +49,11 @@ what was decided and what changed on the way; [docs/todo-pane.md](../todo-pane.m
 - Images in notes are rewritten as links before drawing, so how `Markdown` draws an image never came up.
 - `add` takes the same places as `mv` (`<4`, `>4`, `@group[!]`), so one way of saying where works for both;
   `add!` went, as `@group!` says the same with the group named. The pane field takes them too.
+- New items land at the end of Ungrouped (above the first heading), not the last group: capture, then file.
+  Beside named groups Ungrouped has a title, a summary, a fold and Clear Done like any group; `@-` names it,
+  `@-!` its top, and its top is also `<n`. A bare `@` is refused: as an empty name it matched the first group.
+- `rm @group` removes a group: its done and skipped items go as Clear Done takes them, the open ones move to
+  the end of Ungrouped, and the heading and its intro go. Items are never lost to a heading; `rm @-` is `clear @-`.
 
 ## Not yet checked in a live session
 

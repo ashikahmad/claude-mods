@@ -205,6 +205,14 @@ function sortByGroup(doc: Doc) {
     .map(([item]) => item)
 }
 
+/**
+ * The name Ungrouped goes by where a group's is expected (a fold, a Clear Done): no heading can hold it.
+ * Ungrouped is the items above the first `## heading`; new items land at its end.
+ */
+const LOOSE = '\u0000ungrouped'
+/** A group's name as shown: Ungrouped for the items under no heading. */
+const groupName = (group: string) => (group === LOOSE ? 'Ungrouped' : group)
+
 /** The group an `@word` names: the first whose name starts with it, else contains it. */
 function findGroup(doc: Doc, word: string): string | undefined {
   const w = word.toLowerCase()
@@ -240,7 +248,7 @@ function header(place: Place): string[] {
     '',
     `Folder: ${place.folder}`,
     'States: `[ ]` to do · `[*]` current · `[/]` half-done · `[?]` question · `[x]` done · `[-]` skipped. Order is priority.',
-    '`## Name` headings group items; `#tag` in an item tags it; ` ^12` at the end of an item is its id.',
+    '`## Name` headings group items; new ones go above the first, ungrouped; `#tag` in an item tags it; ` ^12` at the end of an item is its id.',
   ]
 }
 
@@ -427,7 +435,7 @@ async function setCollapsed($: EngineInterface, path: string, group: string, isF
   try {
     for (let tries = 0; tries < 3; tries++) {
       const held = await $.store.get(key, { isVersioned: true })
-      const kept = strings(held.value).filter(g => g !== group && live.includes(g))
+      const kept = strings(held.value).filter(g => g !== group && (live.includes(g) || g === LOOSE))
       const groups = isFolded ? [...kept, group] : kept
       const done =
         groups.length > 0
@@ -710,12 +718,12 @@ function setState(item: TodoItem, state: TodoState, doc: Doc) {
 }
 
 /**
- * Removes done and skipped items, in one group or everywhere, keeping the `keep` lowest in the list
+ * Removes done and skipped items, in one group (LOOSE for Ungrouped) or everywhere, keeping the `keep` lowest in the list
  * (the latest finished, as the list runs). A group emptied by this goes too; a group
  * that was empty already stays. Returns how many were removed.
  */
 function clearDone(doc: Doc, group: string | undefined, keep: number): number {
-  const inScope = (item: TodoItem) => isClosed(item.state) && (group === undefined || item.group === group)
+  const inScope = (item: TodoItem) => isClosed(item.state) && (group === undefined || (item.group ?? LOOSE) === group)
   const done = doc.items.filter(inScope)
   const gone = new Set(done.slice(0, Math.max(0, done.length - keep)))
   if (gone.size === 0) return 0
@@ -736,18 +744,19 @@ const TICK: Record<TodoState, TodoState> = { ' ': 'x', '*': 'x', '/': 'x', '?': 
 
 const USAGE = [
   '/todo                     open the pane',
-  '/todo add [<id|>id|@group] <text> [^n]  add just before or after an item, or at the end of a group (@group! its top); the last group by default',
+  '/todo add [<id|>id|@group] <text> [^n]  add just before or after an item, or at the end of a group (@group! its top); the end of Ungrouped by default',
   '/todo group <name>        add a group',
   '/todo start <id>          make it current (the current one becomes half-done); also /todo * <id>',
   '/todo half|ask|done|skip|reset <id> [<id>…]  set the state of one or more; also / ? x - o',
   '/todo mv <id> <id|>id|@group  move it just before or after another item, or to the end of a group (@group! its top)',
   '/todo edit <id>           put the item in the prompt box to change it',
   '/todo note <id> <text>    add a line to its description',
-  '/todo rm <id>             remove it',
+  '/todo rm <id>|@group      remove it; a group: its done items go, the rest move to Ungrouped (rm @- is clear @-)',
   '/todo clear [@group] [keep <n>]  remove done and skipped items (a group left empty goes too)',
   '/todo renumber            give the items 1, 2, 3… in file order (asks first)',
   '/todo open | path         open the file, or show where it is',
   '/todo help                what each state and command does',
+  '@-                        Ungrouped, the items above the first group: mv 12 @-, @-! its top, clear @-',
 ].join('\n')
 
 /**
@@ -791,15 +800,27 @@ const idIn = (word: string | undefined) => {
   return found ? Number(found[1]) : undefined
 }
 
-/** A `@group` word, `!` at its end for the group's top. */
-const groupIn = (word: string | undefined) =>
-  word?.startsWith('@') ? { name: word.slice(1).replace(/!$/, ''), isTop: word.endsWith('!') } : undefined
+/** A `@group` word, `!` at its end for the group's top; `@-` is Ungrouped. */
+const groupIn = (word: string | undefined) => {
+  if (!word?.startsWith('@')) return undefined
+  const name = word.slice(1).replace(/!$/, '')
+  return { name, isTop: word.endsWith('!'), isLoose: name === '-' }
+}
+/** A bare `@` names no group: refused, as matching every name it would pick the first group. */
+const NO_NAME = 'Name a group after @, or write @- for Ungrouped.'
+/** The group a `@word` names in this list: undefined for `@-`, or what to say when there is none. */
+const groupFor = (doc: Doc, target: { name: string; isLoose: boolean }): { group: string | undefined } | string =>
+  target.isLoose ? { group: undefined } : findGroup(doc, target.name) !== undefined
+    ? { group: findGroup(doc, target.name) }
+    : `No group "${target.name}". Groups: ${doc.groups.join(', ') || 'none'}; @- is Ungrouped.`
 
 async function runCommand($: EngineInterface, args: string): Promise<string> {
   const [said0 = '', ...rest] = args.trim().split(/\s+/).filter(Boolean)
-  // `mv!` puts it on top, as `@group!` does; `add!` is gone, and said so.
+  // `mv!` puts it on top, as `@group!` does; `add!` is gone, and said so. A bare `@` names nothing.
   const isTop = /^(add|mv)!$/.test(said0)
   const verb = isTop ? said0.slice(0, -1) : said0
+  const atWords = verb === 'clear' ? rest.filter(word => word.startsWith('@')) : verb === 'mv' ? [rest[1]] : verb === 'add' || verb === 'rm' ? [rest[0]] : []
+  if (atWords.some(word => word !== undefined && groupIn(word)?.name === '')) return NO_NAME
   const text = args.trim().slice(said0.length).trim()
   // An id names the item with that id, wherever it is in the file now; never a place.
   const numbered = (s: string | undefined, doc: Doc): number | string => {
@@ -808,7 +829,6 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
     const at = doc.items.findIndex(item => item.id === id)
     return at >= 0 ? at : `No todo ${id}.`
   }
-  const noGroup = (word: string, doc: Doc) => `No group "${word}". Groups: ${doc.groups.join(', ') || 'none'}.`
   const states: Record<string, TodoState> = {
     start: '*', half: '/', ask: '?', done: 'x', skip: '-', reset: ' ',
     '*': '*', '/': '/', '?': '?', x: 'x', X: 'x', '-': '-', o: ' ',
@@ -828,15 +848,19 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
       let body = target || by ? text.slice(rest[0]!.length).trim() : text
       const asked = ID.exec(body)
       if (asked) body = body.slice(0, asked.index)
-      if (!body) return 'Usage: /todo add [<id|>id|@group[!]] <text> [^n]'
+      if (!body) return 'Usage: /todo add [<id|>id|@group[!]|@-] <text> [^n]'
       let into: string | undefined
       let where = ''
+      let hasGroups = false
       const item: TodoItem = { state: ' ', text: body, notes: [] }
       const said = await change($, doc => {
         const at = by ? doc.items.findIndex(other => other.id === Number(by[2])) : -1
         if (by && at < 0) return `No todo ${by[2]}.`
-        into = by ? doc.items[at]!.group : target ? findGroup(doc, target.name) : doc.groups[doc.groups.length - 1]
-        if (target && !into) return noGroup(target.name, doc)
+        // With no place named, the end of Ungrouped: capture first, file it in a group later.
+        const found = target ? groupFor(doc, target) : { group: undefined }
+        if (typeof found === 'string') return found
+        into = by ? doc.items[at]!.group : found.group
+        hasGroups = doc.groups.length > 0
         if (asked) {
           const id = Number(asked[1])
           const next = doc.next ?? 1
@@ -853,7 +877,7 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
         }
         target?.isTop ? doc.items.unshift(item) : doc.items.push(item)
       })
-      return said || `Added${where || (into ? ` to ${into}` : '')}: ${named(item)}`
+      return said || `Added${where || (into ? ` to ${into}` : hasGroups ? ' to Ungrouped' : '')}: ${named(item)}`
     }
     case 'group': {
       if (!text) return 'Usage: /todo group <name>'
@@ -896,7 +920,7 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
       return said || `${STATE_NAME[to]}: ${names.join(' · ')}`
     }
     case 'mv': {
-      const usage = 'Usage: /todo mv <id> <id|>id|@group[!]  (<4 just before todo 4, >4 just after it)'
+      const usage = 'Usage: /todo mv <id> <id|>id|@group[!]|@-  (<4 just before todo 4, >4 just after it, @- Ungrouped)'
       const target = groupIn(rest[1])
       const by = /^([<>])\^?(\d+)$/.exec(rest[1] ?? '')
       if (rest[1] !== undefined && idIn(rest[1]) !== undefined) {
@@ -920,13 +944,14 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
           where = `${by[1] === '<' ? 'before' : 'after'} todo ${id}`
           return
         }
-        // To a group's end, or its top: `@group!`, or `mv!`, in its own group when none is named.
-        const group = target ? findGroup(doc, target.name) : item!.group
-        if (target && !group) return noGroup(target.name, doc)
+        // To a group's end, or its top: `@group!`, or `mv!`, in its own group when none is named. `@-` is Ungrouped.
+        const found = target ? groupFor(doc, target) : { group: item!.group }
+        if (typeof found === 'string') return found
+        const group = found.group
         item!.group = group
         const top = isTop || target?.isTop === true
         top ? doc.items.unshift(item!) : doc.items.push(item!)
-        where = `to the ${top ? 'top' : 'end'} of ${group ?? 'the list'}`
+        where = `to the ${top ? 'top' : 'end'} of ${group ?? (doc.groups.length > 0 ? 'Ungrouped' : 'the list')}`
       })
       return said || `Moved ${named(moved!)} ${where}.`
     }
@@ -995,6 +1020,39 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
       return `Noted under ${named(item!)}: ${added}${left}`
     }
     case 'rm': {
+      const target = groupIn(rest[0])
+      // Ungrouped has no heading to remove: its done items go, as `clear @-` does.
+      if (target?.isLoose) return runCommand($, 'clear @-')
+      if (target) {
+        // A group: its done and skipped items go, as Clear Done takes them; the rest move to the end of
+        // Ungrouped, in order; then the heading and its intro.
+        let name = ''
+        let cleared = 0
+        let moved = 0
+        let hadIntro = false
+        const said = await change($, doc => {
+          const found = groupFor(doc, target)
+          if (typeof found === 'string') return found
+          name = found.group!
+          hadIntro = (doc.intros[name] ?? []).some(line => line.trim() !== '')
+          cleared = clearDone(doc, name, 0)
+          for (const item of doc.items) {
+            if (item.group !== name) continue
+            // Its place in the list is after every ungrouped item, so sorting puts it at Ungrouped's end.
+            item.group = undefined
+            moved += 1
+          }
+          doc.groups = doc.groups.filter(g => g !== name)
+          delete doc.intros[name]
+        })
+        if (said) return said
+        const parts = [
+          ...(cleared > 0 ? [`cleared ${cleared} done`] : []),
+          ...(moved > 0 ? [`${moved} ${moved === 1 ? 'item' : 'items'} moved to Ungrouped`] : []),
+          ...(hadIntro ? ['its intro went too'] : []),
+        ]
+        return `Removed group ${name}${parts.length > 0 ? `: ${parts.join('; ')}` : ''}.`
+      }
       let item: TodoItem | undefined
       const said = await change($, doc => {
         const i = numbered(rest[0], doc)
@@ -1030,16 +1088,17 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
       const said = await change($, doc => {
         const named = rest.find(word => word.startsWith('@'))
         if (named) {
-          scope = findGroup(doc, named.slice(1))
-          if (!scope) return noGroup(named.slice(1), doc)
+          const found = groupFor(doc, groupIn(named)!)
+          if (typeof found === 'string') return found
+          scope = found.group ?? LOOSE
         }
         const at = rest.indexOf('keep')
         const keep = at >= 0 ? Number(rest[at + 1]) : 0
-        if (!Number.isInteger(keep) || keep < 0) return 'Usage: /todo clear [@group] [keep <n>]'
+        if (!Number.isInteger(keep) || keep < 0) return 'Usage: /todo clear [@group|@-] [keep <n>]'
         removed = clearDone(doc, scope, keep)
-        if (removed === 0) return `Nothing done to clear${scope ? ` in ${scope}` : ''}.`
+        if (removed === 0) return `Nothing done to clear${scope ? ` in ${groupName(scope)}` : ''}.`
       })
-      return said || `Cleared ${removed} done${scope ? ` in ${scope}` : ''}.`
+      return said || `Cleared ${removed} done${scope ? ` in ${groupName(scope)}` : ''}.`
     }
     case 'open': {
       const place = await locate($)
@@ -1135,13 +1194,18 @@ const rowKey = (item: TodoItem, i: number) => (item.id !== undefined ? String(it
 const idLabel = (item: TodoItem) => `${item.id ?? '·'} `
 
 type Row = { item: TodoItem; i: number }
-/** The pane's sections: ungrouped items (if any), then each group, items numbered as in the file. */
-function sections(current: TodoView): { title?: string; rows: Row[] }[] {
+/**
+ * The pane's sections: ungrouped items (if any), then each group, items numbered as in the file.
+ * Beside named groups the ungrouped items are a group of their own, titled Ungrouped; alone, they have no title.
+ * `group` is the name a fold or a Clear Done goes by.
+ */
+function sections(current: TodoView): { title?: string; group?: string; rows: Row[] }[] {
   const rows = current.items.map((item, i) => ({ item, i }))
   const loose = rows.filter(row => row.item.group === undefined)
+  const hasGroups = current.groups.length > 0
   return [
-    ...(loose.length > 0 ? [{ rows: loose }] : []),
-    ...current.groups.map(title => ({ title, rows: rows.filter(row => row.item.group === title) })),
+    ...(loose.length > 0 ? [hasGroups ? { title: groupName(LOOSE), group: LOOSE, rows: loose } : { rows: loose }] : []),
+    ...current.groups.map(title => ({ title, group: title, rows: rows.filter(row => row.item.group === title) })),
   ]
 }
 
@@ -1209,6 +1273,7 @@ export const register: Register = (on, options) => {
           text: [
             `The user keeps a TODO list for this folder at ${current.path} (markdown, shown in a side pane).`,
             'States: `- [ ]` to do, `- [*]` current (at most one), `- [/]` half-done, `- [?]` question (needs a review, or has a question or a doubt to settle), `- [x]` done, `- [-]` skipped (won’t do). Order is priority; `## Name` headings group the items under them; `#tag` in an item tags it; lines indented under an item are its notes.',
+            'Add a new item at the end of the ungrouped items above the first `## ` heading (the pane calls them Ungrouped), unless the user names a group or a place; the user files it later.',
             'Each item ends with its id, ` ^12`, and the line `<!-- todo-pane next-id: N -->` holds the next id. When you add an item, end it with ` ^N` and raise that line to N+1; when you change an item, keep its ` ^n` last on its line. Name items to the user as todo 12, never #12 (that spells a tag).',
             'Read it when the user asks about their tasks or progress. Edit it when the user asks you to add, change, tick or reorder items; keep the format and everything you do not change as it is.',
             'When you work on items from this list, keep it current as you go: mark the item you start `[*]`, tick it `[x]` when it is done (`[/]` if left half-done), and add short notes for what you found, as each step finishes rather than only at the end.',
@@ -1298,7 +1363,7 @@ export const register: Register = (on, options) => {
     const hiding = await read($, hideDone)
     const asking = await read($, clearing)
     const doneIn = (group: string | undefined) =>
-      current.items.filter(item => isClosed(item.state) && (group === undefined || item.group === group)).length
+      current.items.filter(item => isClosed(item.state) && (group === undefined || (item.group ?? LOOSE) === group)).length
     const foldedNow = await read($, collapsed)
     const folded = new Set(foldedNow?.path === current.path ? foldedNow.groups : [])
     const fold = (group: string, isFolded: boolean) => async () => {
@@ -1699,7 +1764,7 @@ export const register: Register = (on, options) => {
             {asking && !sorting && doneIn(asking.group) > 0 && (
               <Box flexDirection="column" borderStyle="round" paddingX={1} gap="xs">
                 <Text size="caption">
-                  {`Clear ${doneIn(asking.group)} done${asking.group ? ` in ${asking.group}` : ''}? This can’t be undone.`}
+                  {`Clear ${doneIn(asking.group)} done${asking.group ? ` in ${groupName(asking.group)}` : ''}? This can’t be undone.`}
                 </Text>
                 <Box flexDirection="row" gap="sm" flexWrap="wrap">
                   <Button key="todo-clear-all" plain onPress={clear(asking, 0)}>
@@ -1738,7 +1803,7 @@ export const register: Register = (on, options) => {
         {sections(current).map((section, at) => {
           // A hover scope is 1 to 64 characters, so it names the group by its place, not its name:
           // a long heading would otherwise make the desktop refuse the whole pane.
-          const place = section.title === undefined ? 'loose' : String(current.groups.indexOf(section.title))
+          const place = section.group === undefined || section.group === LOOSE ? 'loose' : String(current.groups.indexOf(section.group))
           const headScope = `todo-head-${place}`
           const shown = section.rows.filter(row => shows(row.item))
           // Above the first heading there is no title to say "No match here" under.
@@ -1746,12 +1811,12 @@ export const register: Register = (on, options) => {
           const visible = shown.filter(row => !(hiding && !sorting && isClosed(row.item.state)))
           const hidden = shown.length - visible.length
           // Search and sorting open every group while on: a match or a move is never out of sight.
-          const canFold = section.title !== undefined && !isFiltering && !sorting
-          const isFolded = canFold && folded.has(section.title!)
+          const canFold = section.group !== undefined && !isFiltering && !sorting
+          const isFolded = canFold && folded.has(section.group!)
           return (
             // A line above each group in the terminal. On the desktop the pane's own gap spaces its parts,
             // so the first group takes nothing more and each later one a step, to part it from the one above.
-            <Box key={`todo-group-${section.title ?? ''}`} flexDirection="column" marginTop={isTerminal ? 1 : at > 0 ? 'sm' : 0}>
+            <Box key={`todo-group-${section.group === LOOSE ? 'ungrouped' : section.title ?? ''}`} flexDirection="column" marginTop={isTerminal ? 1 : at > 0 ? 'sm' : 0}>
               {section.title !== undefined && (
                 // A little air under the subtitle where the surface has sub-line spacing.
                 <Box
@@ -1766,7 +1831,7 @@ export const register: Register = (on, options) => {
                         Pulled back on the desktop, so it lines up with the boxes below. */}
                     <Box flexShrink={0} marginLeft={isTerminal ? 0 : DESKTOP_BUTTON_INSET}>
                       {canFold ? (
-                        <Button key={`todo-fold-${place}`} plain dimColor onPress={fold(section.title!, !isFolded)}>
+                        <Button key={`todo-fold-${place}`} plain dimColor onPress={fold(section.group!, !isFolded)}>
                           {/* A space after: the gap from the title, and more to press in the terminal. */}
                           <Text>{`${triangle(!isFolded)} `}</Text>
                         </Button>
@@ -1785,9 +1850,9 @@ export const register: Register = (on, options) => {
                       </Text>
                     </Box>
                   </Box>
-                  {canHover && !sorting && !isFiltering && doneIn(section.title) > 0 && (
+                  {canHover && !sorting && !isFiltering && doneIn(section.group) > 0 && (
                     <Box flexShrink={0} display="none" hover={{ scope: headScope, display: 'flex' }}>
-                      <Button key={`todo-clear-group-${section.title}`} plain onPress={ask({ group: section.title })}>
+                      <Button key={section.group === LOOSE ? 'todo-clear-ungrouped' : `todo-clear-group-${section.title}`} plain onPress={ask({ group: section.group })}>
                         <Text size="caption" color="claude">✕ Clear Done</Text>
                       </Button>
                     </Box>

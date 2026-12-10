@@ -314,9 +314,12 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const field = (await ui.find({ key: 'todo-add-0' })) as any
     expect(field?.props.label).toBe(surface === 'terminal' ? 'Add' : undefined)
     expect(field?.props.placeholder).toBe('[@group] New task')
+    // A new item lands ungrouped, above the first heading; @group files it.
     await ui.input({ key: 'todo-add-0', text: 'A2' })
-    expect(plain(files.get(PATH))).toBe('## Alpha\n- [x] A1\n- [ ] A2\n')
+    expect(plain(files.get(PATH))).toBe('- [ ] A2\n\n## Alpha\n- [x] A1\n')
     expect(await ui.find({ key: 'todo-add-1' })).toBeTruthy()
+    await ui.input({ key: 'todo-add-1', text: '@al A3' })
+    expect(plain(files.get(PATH))).toBe('- [ ] A2\n\n## Alpha\n- [x] A1\n- [ ] A3\n')
     await ui.unmount()
   })
 }
@@ -697,8 +700,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await ui.find({ type: 'Text', text: /^Filter:$/ })).toBeTruthy()
     // Each tag's ✕ says a tap removes it; no hint line beside.
     expect(await ui.find({ type: 'Text', text: /remove it from the filter/ })).toBeFalsy()
-    expect((await summaries(ui))[0]).toBe('No match here · 1 item')
-    expect((await summaries(ui))[1]).toBe('Empty')
+    // Beside groups the ungrouped items are titled Ungrouped and counted as any group is.
+    expect((await summaries(ui)).slice(0, 2)).toEqual(['2 of 2 match', 'No match here · 1 item'])
+    expect(await ui.find({ type: 'Text', text: /^Ungrouped$/ })).toBeTruthy()
     expect(await ui.find({ key: 'todo-sort' })).toBeFalsy()
     // Two tags: an item must have both.
     await ui.press({ key: 'todo-tag-1-bug' })
@@ -743,7 +747,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.input({ key: 'todo-search-2', text: 'login', kind: 'change' })
     await ui.input({ key: 'todo-add-0', text: 'New thing' })
     expect((await ui.find({ type: 'Text', text: /New thing/ }))?.text).toBe('4 New thing')
-    expect(plain(files.get(PATH))).toContain('## Empty\n- [ ] New thing\n')
+    expect(plain(files.get(PATH))).toContain('about #ios setup\n- [ ] New thing\n\n## Later')
     expect(await ui.find({ key: 'todo-search-3' })).toBeFalsy()
     await ui.unmount()
   })
@@ -1386,7 +1390,7 @@ test('/todo add goes just before or after an item, or to a group’s end or top;
   // It takes the group of the item it goes next to.
   expect((await $.command.run({ command: 'todo', args: 'add <^3 Before b1' })).text).toBe('Added before todo 3: todo 5 “Before b1”')
   await $.command.run({ command: 'todo', args: 'add @a! Top of A' })
-  await $.command.run({ command: 'todo', args: 'add End of B' })
+  await $.command.run({ command: 'todo', args: 'add @b End of B' })
   expect(plain(files.get(PATH))).toBe(
     '## A\n- [ ] Top of A\n- [ ] a1\n- [ ] After a1\n- [ ] a2\n\n## B\n- [ ] Before b1\n- [ ] b1\n- [ ] End of B\n',
   )
@@ -1396,9 +1400,67 @@ test('/todo add goes just before or after an item, or to a group’s end or top;
   expect((await $.command.run({ command: 'todo', args: 'add! Ship it' })).text).toMatch(/^add! is gone/)
   expect((await $.command.run({ command: 'todo', args: 'add >2' })).text).toMatch(/^Usage/)
   expect(files.get(PATH)).toBe(before)
-  // A bare number is part of the title.
-  await $.command.run({ command: 'todo', args: 'add 4 eggs' })
-  expect(plain(files.get(PATH)).endsWith('- [ ] End of B\n- [ ] 4 eggs\n')).toBe(true)
+  // A bare number is part of the title; with no place named it lands ungrouped, above the first heading.
+  expect((await $.command.run({ command: 'todo', args: 'add 4 eggs' })).text).toBe('Added to Ungrouped: todo 8 “4 eggs”')
+  expect(plain(files.get(PATH)).startsWith('- [ ] 4 eggs\n\n## A\n')).toBe(true)
+})
+
+test('Ungrouped: new items land at its end; @- moves to it, @-! to its top; a bare @ is refused', async ($, on) => {
+  const files = new Map([[PATH, '- [ ] u1\n\n## A\n- [ ] a1\n- [x] a2\n']])
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'todo', args: 'add u2' })
+  expect(plain(files.get(PATH))).toBe('- [ ] u1\n- [ ] u2\n\n## A\n- [ ] a1\n- [x] a2\n')
+  expect((await $.command.run({ command: 'todo', args: 'mv 2 @-' })).text).toBe('Moved todo 2 “a1” to the end of Ungrouped.')
+  await $.command.run({ command: 'todo', args: 'mv 3 @-!' })
+  expect(plain(files.get(PATH))).toBe('- [x] a2\n- [ ] u1\n- [ ] u2\n- [ ] a1\n\n## A\n')
+  await $.command.run({ command: 'todo', args: 'add @-! Top' })
+  expect(plain(files.get(PATH)).startsWith('- [ ] Top\n- [x] a2\n')).toBe(true)
+  // Clear Done in Ungrouped alone.
+  expect((await $.command.run({ command: 'todo', args: 'clear @-' })).text).toBe('Cleared 1 done in Ungrouped.')
+  const before = files.get(PATH)
+  for (const args of ['add @ home', 'mv 1 @', 'mv 1 @!', 'clear @']) {
+    expect((await $.command.run({ command: 'todo', args })).text).toBe('Name a group after @, or write @- for Ungrouped.')
+  }
+  expect((await $.command.run({ command: 'todo', args: 'mv 1 @zz' })).text).toBe('No group "zz". Groups: A; @- is Ungrouped.')
+  expect(files.get(PATH)).toBe(before)
+})
+
+test('/todo rm @group clears its done items, moves the rest to Ungrouped and drops the heading; rm @- is clear @-', async ($, on) => {
+  const files = new Map([[PATH, '- [ ] u1\n\n## A\n\nWhy A.\n\n- [x] a1\n- [ ] a2\n  a note\n- [-] a3\n- [?] a4\n\n## B\n\n## C\n- [x] c1\n']])
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  expect((await $.command.run({ command: 'todo', args: 'rm @a' })).text)
+    .toBe('Removed group A: cleared 2 done; 2 items moved to Ungrouped; its intro went too.')
+  expect(plain(files.get(PATH))).toBe('- [ ] u1\n- [ ] a2\n  a note\n- [?] a4\n\n## B\n\n## C\n- [x] c1\n')
+  expect((await $.command.run({ command: 'todo', args: 'rm @b' })).text).toBe('Removed group B.')
+  expect((await $.command.run({ command: 'todo', args: 'rm @c' })).text).toBe('Removed group C: cleared 1 done.')
+  expect(plain(files.get(PATH))).toBe('- [ ] u1\n- [ ] a2\n  a note\n- [?] a4\n')
+  await $.command.run({ command: 'todo', args: 'x 1' })
+  expect((await $.command.run({ command: 'todo', args: 'rm @-' })).text).toBe('Cleared 1 done in Ungrouped.')
+  expect(plain(files.get(PATH))).toBe('- [ ] a2\n  a note\n- [?] a4\n')
+  expect((await $.command.run({ command: 'todo', args: 'rm @' })).text).toBe('Name a group after @, or write @- for Ungrouped.')
+  expect((await $.command.run({ command: 'todo', args: 'rm @zz' })).text).toBe('No group "zz". Groups: none; @- is Ungrouped.')
+  expect((await $.command.run({ command: 'todo', args: 'rm 3' })).text).toBe('Removed todo 3 “a2”')
+})
+
+test('desktop: Ungrouped folds and clears its own done items like any group; alone it has no title', async ($, on) => {
+  const files = new Map([[PATH, '- [x] u1\n- [ ] u2\n\n## A\n- [x] a1\n']])
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await summaries(ui))[0]).toBe('1/2 done')
+  await ui.press({ key: 'todo-clear-ungrouped' })
+  await ui.press({ key: 'todo-clear-all' })
+  expect(plain(files.get(PATH))).toBe('- [ ] u2\n\n## A\n- [x] a1\n')
+  await ui.press({ key: 'todo-fold-loose' })
+  expect(await ui.find({ type: 'Text', text: /u2/ })).toBeFalsy()
+  await ui.unmount()
+  files.set(PATH, '- [ ] Only\n')
+  await $.command.run({ command: 'todo', args: '' })
+  const alone = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await alone.find({ type: 'Text', text: /^Ungrouped$/ })).toBeFalsy()
+  await alone.unmount()
 })
 
 test('/todo renumber asks first, then gives 1, 2, 3… in file order and starts the counter again', async ($, on) => {

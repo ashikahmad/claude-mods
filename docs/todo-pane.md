@@ -100,7 +100,11 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
 - Claude is told where the list is, reads it when asked about progress, edits it when asked, and keeps it
   current while it works on items from it. It is told to write ` ^N` on items it adds, keep ids when it
   edits, and name items as todo 12 (never #12, which spells a tag).
-- The pane has a field to add an item (start it with `@group`, `<4` or `>4` to say where, as `/todo add` does; the last group otherwise)
+- **Ungrouped**: items above the first `## heading`. A new item lands at their end unless you say where, so
+  capturing comes first and filing it in a group later (`/todo mv 12 @Ids`). Beside named groups they show as
+  a group titled Ungrouped, with the same summary, fold and Clear Done; with no groups, untitled as before.
+  `@-` names it wherever `@group` goes: `mv 12 @-`, `@-!` for its top, `clear @-`.
+- The pane has a field to add an item (start it with `@group`, `@-`, `<4` or `>4` to say where, as `/todo add` does; Ungrouped otherwise)
   and a progress bar. In the terminal the field is labelled Add and the search field is framed, as an empty field there
   is dim text alone. **↗ Open File** opens the list in the app that opens `.md` files.
 - In the Claude desktop app, minimize the pane to a widget: it shows the current item, the next one
@@ -108,13 +112,14 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
 
 Commands: `/todo` (open the pane), `/todo add [<id|>id|@group] <text> [^n]` (where it goes, as `mv` says it:
 `<4` just before todo 4, `>4` just after it, taking its group; `@group` the group's end, `@group!` its top; the
-end of the last group by default; `^n` picks a free id up to the next one), `/todo group <name>`,
+end of Ungrouped by default; `^n` picks a free id up to the next one), `/todo group <name>`,
 `/todo start|half|ask|done|skip|reset <id> [<id>…]` (or `* / ? x - o`), `/todo mv <id> <id|>id|@group`
 (`<4` just before todo 4, `>4` just after it, taking its group; `@group` the group's end, `@group!` or `mv!`
 its top), `/todo edit <id>`, `/todo note <id> <text>` (add a line to its description, after its last one),
-`/todo rm <id>`, `/todo clear [@group] [keep <n>]` (remove done and skipped items), `/todo renumber`,
+`/todo rm <id>`, `/todo rm @group` (its done and skipped items go, the rest move to the end of Ungrouped, then
+the heading and its intro; `rm @-` is `clear @-`), `/todo clear [@group] [keep <n>]` (remove done and skipped items), `/todo renumber`,
 `/todo open`, `/todo path`, `/todo help`. `@word` names the first group whose name starts with it, else the
-first that contains it, in any case. `note` leaves out a `#tag` the item has already (in its title or
+first that contains it, in any case; `@-` is Ungrouped, and a bare `@` is refused. `note` leaves out a `#tag` the item has already (in its title or
 description, in any case), so `/todo note 3 #ux` tags todo 3 without touching its title.
 
 ## From 0.10
@@ -124,6 +129,9 @@ description, in any case), so `/todo note 3 #ux` tags todo 3 without touching it
 - `/todo mv 3 4` is refused: write `/todo mv 3 <4` (just before todo 4) or `>4` (just after it).
 - `/todo append` is gone: `/todo edit <id>` changes any part of an item.
 - `/todo add!` is gone: write `/todo add @group! <text>`, or `<4` / `>4` to put it next to todo 4.
+- A new item with no place named lands in Ungrouped (above the first heading), not in the last group:
+  write `@group` to file it at once.
+- A bare `@` (`mv 3 @`) is refused; it used to pick the first group.
 - ▶ Start and ⏭ Skip on hover are one state picker in the desktop app.
 
 ## Settings
