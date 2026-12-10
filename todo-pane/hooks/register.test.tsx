@@ -348,7 +348,7 @@ test('a cd doesn\u2019t change the list; a branch never named it', async ($, on)
   expect((await $.command.run({ command: 'todo', args: 'path' })).text).toBe(PATH)
 })
 
-test('desktop: the hover picker makes an item current, the NOW card finishes it, notes show', async ($, on) => {
+test('desktop: ⋯ opens a row toolbar that makes an item current, the NOW card finishes it, notes show', async ($, on) => {
   const files = new Map([[PATH, '- [ ] One\n  why it matters\n- [ ] Two\n']])
   fakeHost(on, files)
   await $.session.start({ cwd: '/src/app', surface: 'desktop', isInteractive: true })
@@ -357,31 +357,51 @@ test('desktop: the hover picker makes an item current, the NOW card finishes it,
   expect((await ui.find({ type: 'Text', text: /^why/ }))?.text).toBe('why it matters')
   // The box shows its emoji, not a label in its place.
   expect((await ui.find({ key: 'todo-2' }))?.text).toBe('⬜')
-  // Every state, in one picker on every row, the item's own selected.
-  const picker = await ui.find({ key: 'todo-state-1' })
-  expect(picker?.props.value).toBe('o')
-  expect(picker?.props.options.map((option: any) => option.label)).toEqual(['⬜ To do', '▶️ Current', '⏸️ Half-done', '❓ Question', '✅ Done', '⏭️ Skipped'])
-  await ui.select({ key: 'todo-state-1', value: '*' })
+  // ⋯ on every row, hidden until hovered; no toolbar until it is pressed.
+  expect((await ui.find({ key: 'todo-more-1' }))?.props.label).toBe('More')
+  expect(await ui.find({ key: 'todo-bar-1' })).toBeFalsy()
+  await ui.press({ key: 'todo-more-1' })
+  // Every state, the item's own dimmed, then ✎ Edit and ✕.
+  const bar = ((await ui.findAll({ type: 'Button' })) as any[]).filter(b => String(b.key).startsWith('todo-bar-1-') || b.key === 'todo-edit-1' || b.key === 'todo-bar-close-1')
+  expect(bar.map(b => b.text)).toEqual(['▶️ Start', '⏸️ Half', '❓ Ask', '✅ Done', '⏭️ Skip', '✎ Edit', '✕'])
+  // The item's own state shows, dimmed, but can't be pressed.
+  expect(await ui.find({ key: 'todo-bar-1-reset' })).toBeFalsy()
+  expect((await ui.find({ type: 'Text', text: '⬜ Reset' }))?.props.dimColor).toBe(true)
+  // A state closes the toolbar.
+  await ui.press({ key: 'todo-bar-1-start' })
   expect(plain(files.get(PATH))).toBe('- [*] One\n  why it matters\n- [ ] Two\n')
-  expect((await ui.find({ key: 'todo-state-1' }))?.props.value).toBe('*')
-  // Another made current: the old one goes half-done.
-  await ui.select({ key: 'todo-state-2', value: '*' })
+  expect(await ui.find({ key: 'todo-bar-1' })).toBeFalsy()
+  // One toolbar at a time: ⋯ on another row moves it there. Another made current: the old one goes half-done.
+  await ui.press({ key: 'todo-more-1' })
+  await ui.press({ key: 'todo-more-2' })
+  expect(await ui.find({ key: 'todo-bar-1' })).toBeFalsy()
+  await ui.press({ key: 'todo-bar-2-start' })
   expect(plain(files.get(PATH))).toBe('- [/] One\n  why it matters\n- [*] Two\n')
-  await ui.select({ key: 'todo-state-1', value: '*' })
+  // ✕ closes it with nothing changed.
+  await ui.press({ key: 'todo-more-1' })
+  await ui.press({ key: 'todo-bar-close-1' })
+  expect(await ui.find({ key: 'todo-bar-1' })).toBeFalsy()
+  // While it is open, ⋯ is gone: ✕ stands in its place.
+  await ui.press({ key: 'todo-more-1' })
+  expect(await ui.find({ key: 'todo-more-1' })).toBeFalsy()
+  expect((await ui.find({ key: 'todo-bar-1' }) as any)?.props.borderStyle).toBe('single')
+  await ui.press({ key: 'todo-bar-close-1' })
+  await ui.press({ key: 'todo-more-1' })
+  await ui.press({ key: 'todo-bar-1-start' })
   await ui.press({ key: 'todo-now-done' })
   expect(plain(files.get(PATH))).toBe('- [x] One\n  why it matters\n- [/] Two\n')
-  // Done rows keep the picker, to reopen or skip them.
-  expect((await ui.find({ key: 'todo-state-1' }))?.props.value).toBe('x')
+  // Done rows keep ⋯, to reopen or skip them.
+  expect(await ui.find({ key: 'todo-more-1' })).toBeTruthy()
   await ui.unmount()
 })
 
-test('terminal: no hover picker', async ($, on) => {
+test('terminal: no ⋯ and no toolbar', async ($, on) => {
   const files = new Map([[PATH, '- [ ] One\n']])
   fakeHost(on, files)
   await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await ui.find({ key: 'todo-state-1' })).toBeFalsy()
+  expect(await ui.find({ key: 'todo-more-1' })).toBeFalsy()
   expect(await ui.find({ key: 'todo-edit-1' })).toBeFalsy()
   // No descriptions, no Expand All.
   expect(await ui.find({ key: 'todo-expand' })).toBeFalsy()
@@ -929,7 +949,10 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(files.get(PATH)).toBe('<!-- todo-pane next-id: 5 -->\n- [ ] New ^1\n- [x] One ^2\n- [ ] Two ^3\n\n## Later\n- [ ] Three ^4\n')
     const again = await $.ui.mount({ ...PANE, surface })
     files.set(PATH, '<!-- todo-pane next-id: 5 -->\n- [ ] New ^1\n- [x] One ^2\n\n## Later\n- [ ] Three ^4\n- [ ] Two ^3\n')
-    if (surface === 'desktop') await again.select({ key: 'todo-state-3', value: '*' })
+    if (surface === 'desktop') {
+      await again.press({ key: 'todo-more-3' })
+      await again.press({ key: 'todo-bar-3-start' })
+    }
     else await again.press({ key: 'todo-3' })
     expect(plain(files.get(PATH))).toBe(
       surface === 'desktop'
@@ -1537,12 +1560,13 @@ test('/todo edit <id> puts the item in an empty prompt box; sent back, it replac
   expect((await $.command.run({ command: 'todo', args: 'edit 9' })).text).toBe('No todo 9.')
 })
 
-test('desktop: ✎ Edit on hover puts the item in the prompt box, giving it an id first if it has none', async ($, on) => {
+test('desktop: ✎ Edit in the row toolbar puts the item in the prompt box, giving it an id first if it has none', async ($, on) => {
   const files = new Map([[PATH, '- [ ] One\n  why\n']])
   fakeHost(on, files, undefined, undefined, false)
   const box = promptBox(on)
   await $.session.start({ cwd: '/src/app', surface: 'desktop', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'todo-more-n0' })
   await ui.press({ key: 'todo-edit-n0' })
   expect(files.get(PATH)).toBe('<!-- todo-pane next-id: 2 -->\n- [ ] One ^1\n  why\n')
   expect(box.fills).toEqual(['/todo edit 1 One\nwhy'])
@@ -1556,7 +1580,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
     expect(await ui.find({ type: 'Text', text: /Click a box|\/todo x 12/ })).toBeTruthy()
     expect((await ui.find({ type: 'Text', text: / · ⓘ Help$/ }))?.text).toBe(
-      surface === 'desktop' ? 'Click a box to tick it · hover a row for more · ⓘ Help' : '/todo x 12 · ? / * - o · ⓘ Help',
+      surface === 'desktop' ? 'Click a box to tick it · ⋯ on a row for more · ⓘ Help' : '/todo x 12 · ? / * - o · ⓘ Help',
     )
     expect(await ui.find({ type: 'Text', text: /^❓/ })).toBeFalsy()
     await ui.press({ key: 'todo-help' })

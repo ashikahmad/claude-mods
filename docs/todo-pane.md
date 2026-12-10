@@ -63,8 +63,9 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
   `12` or `^12`, finds that item too. Ids stay as they are, so `/todo done 7` means the same item filtered or
   not. Sorting is off while searching or filtering, and the NOW card always shows. Adding an item the
   search or filter would hide clears them, so the new item shows.
-- Click an item's box to tick it done (or back to to do). In the desktop app, hover a row for a picker of
-  every state, the item's own selected, and ✎ Edit. In the terminal, the `/todo` commands set states: a
+- Click an item's box to tick it done (or back to to do). In the desktop app, hover a row for **⋯**: it
+  opens a toolbar under the title with every state (▶️ Start, ⏸️ Half, ❓ Ask, ✅ Done, ⏭️ Skip, ⬜ Reset; the
+  item's own dimmed), ✎ Edit and ✕. One row's at a time; a state or ✎ Edit closes it. In the terminal, the `/todo` commands set states: a
   state's character works as its command (`/todo x 12`, `/todo ? 12`, `/todo * 12`, `/todo / 12`,
   `/todo - 12`, `/todo o 12` for to do), on several items at once (`/todo x 3 7 9`).
 - Skipped (`[-]`) shows ⏭️ crossed out and leaves the progress count. A question (`[?]`, ❓) is open: it
@@ -94,7 +95,7 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
   the first line, then its notes, one line each, their shared indent removed. Change any part and send it:
   the first line is the title (a `^n` at its end is refused: an id can't be edited), every later line a note,
   indented again in the file. A message with no line break is all title, and the notes go. The reply says
-  what changed (`todo 12: title, 3 notes, 1 removed`). ✎ Edit on hover in the desktop app does the same.
+  what changed (`todo 12: title, 3 notes, 1 removed`). ✎ Edit in a row's ⋯ toolbar in the desktop app does the same.
 - **ⓘ Help**, in the header, shows each state (its box, its character, its command), how items are named,
   and the commands; `/todo help` prints the same.
 - Claude is told where the list is, reads it when asked about progress, edits it when asked, and keeps it
@@ -132,7 +133,7 @@ description, in any case), so `/todo note 3 #ux` tags todo 3 without touching it
 - A new item with no place named lands in Ungrouped (above the first heading), not in the last group:
   write `@group` to file it at once.
 - A bare `@` (`mv 3 @`) is refused; it used to pick the first group.
-- ▶ Start and ⏭ Skip on hover are one state picker in the desktop app.
+- ▶ Start and ⏭ Skip on hover are one ⋯ toolbar of every state in the desktop app.
 
 ## Settings
 

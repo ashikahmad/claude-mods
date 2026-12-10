@@ -1,4 +1,4 @@
-# todo-pane: stable ids, markdown notes, [?], state picker
+# todo-pane: stable ids, markdown notes, [?], the row toolbar
 
 Status: built in 0.11.0, 2026-12-06, after a UX and a technical review of the plan. This page records
 what was decided and what changed on the way; [docs/todo-pane.md](../todo-pane.md) describes how it works.
@@ -36,7 +36,7 @@ what was decided and what changed on the way; [docs/todo-pane.md](../todo-pane.m
 | Editing | `/todo edit 12` fills an empty prompt box with the item (notes dedented); sending it back replaces the title and notes, re-indented with two spaces. A trailing `^n` on the title is refused. No line break: all title, notes removed. The reply sums up the change. ✎ Edit on desktop hover. |
 | Notes as markdown | Open notes draw as one `Markdown` element; folded, a plain first line. Headings drawn bold, a table's divider row escaped, images as links; fences left alone. Expand All stops at 60,000 characters of notes. |
 | `[?]` Question | Open, exclusive with current, ❓. `/todo ask` or `/todo ?`. Group line `2 questions`. With nothing current, NOW's place says `Nothing current · todo 12 has a question`. |
-| State picker | Desktop: one `Select` on hover on every row, done ones included, the state selected. Terminal: commands only. |
+| State changes | Desktop: ⋯ on hover on every row, done ones included, opens a toolbar under the title: every state as a button (the item's own dimmed), ✎ Edit, ✕. One at a time; an action closes it. Terminal: commands only. (Built first as a `Select` on hover: see below.) |
 | Help | `ⓘ Help` in the header toggles a section; `/todo help` prints the same text. Footers point to it. |
 
 ## What changed on the way
@@ -59,4 +59,14 @@ what was decided and what changed on the way; [docs/todo-pane.md](../todo-pane.m
 
 - Whether a slash command keeps the line breaks typed in the prompt box. The tests pass them; if a real
   prompt box flattens them, a multi-line `/todo edit` saves as one title and the notes go, as decided.
-- Whether the desktop picker's dropdown stays open once the pointer leaves the row's hover box.
+
+## Found in a live session
+
+- The desktop app (Claude.app 18.57950) draws a hover reveal under a hovered keyed Box, and restyles a Box,
+  a Text and a border on hover, but reveals nothing by a hover `scope`. The rows and headings revealed ✎ Edit,
+  the picker and ✕ Clear Done by scope, so nothing showed; they now hang on the row's and the heading's own
+  keyed Box. Checked with a pane of six hover cases.
+- A dropdown can't live in a hover reveal there: opening it hands the pointer to the app's popup, the row's
+  hover ends, the reveal hides and the popup closes with it. The `Select` became ⋯, a hover-revealed button
+  that opens a toolbar kept in `$.state`, which no pointer move closes. The reveal is one line tall, so a
+  one-line row doesn't grow while hovered.

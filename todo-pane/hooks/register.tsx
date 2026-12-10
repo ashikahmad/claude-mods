@@ -40,6 +40,11 @@ const expanded = atom({ plugin: 'todo-pane', key: 'expanded' } as const, [] as s
 const search = atom({ plugin: 'todo-pane', key: 'search' } as const, '')
 /** Whether ⌕ Search opened the field. A search or filter in place shows it too. */
 const isSearchOpen = atom({ plugin: 'todo-pane', key: 'isSearchOpen' } as const, false)
+/**
+ * The row whose toolbar ⋯ opened, by its row key; null for none. One at a time; the file doesn't change.
+ * A press, not a hover, keeps it: the desktop hides a hover reveal as soon as a popup takes the pointer.
+ */
+const toolbarRow = atom({ plugin: 'todo-pane', key: 'toolbarRow' } as const, null as string | null)
 /** Whether ⓘ Help opened its section. */
 const isHelpOpen = atom({ plugin: 'todo-pane', key: 'isHelpOpen' } as const, false)
 /** The tags the list is filtered by, lower case; an item shows when it has all of them. */
@@ -112,8 +117,18 @@ const STATE_NAME: Record<TodoState, string> = { ' ': 'To do', '*': 'Current', '/
 const STATE_ORDER: TodoState[] = [' ', '*', '/', '?', 'x', '-']
 /** A state as a picker value: `o` for to do, as its command is, the others their own character. */
 const stateValue = (state: TodoState) => (state === ' ' ? 'o' : state)
-const stateOf = (value: string): TodoState => (value === 'o' ? ' ' : (value as TodoState))
-const STATE_OPTIONS = STATE_ORDER.map(state => ({ value: stateValue(state), label: `${GLYPH[state]} ${STATE_NAME[state]}` }))
+/**
+ * The row toolbar's state buttons, in the order work runs: each its glyph, the word its command uses, and
+ * that word as its key's end.
+ */
+const TOOLBAR_STATES: { state: TodoState; word: string; label: string }[] = [
+  { state: '*', word: 'start', label: 'Start' },
+  { state: '/', word: 'half', label: 'Half' },
+  { state: '?', word: 'ask', label: 'Ask' },
+  { state: 'x', word: 'done', label: 'Done' },
+  { state: '-', word: 'skip', label: 'Skip' },
+  { state: ' ', word: 'reset', label: 'Reset' },
+]
 /** Done or skipped: nothing left to do. Hide and Clear treat both alike. */
 const isClosed = (state: TodoState) => state === 'x' || state === '-'
 
@@ -1289,7 +1304,7 @@ export const register: Register = (on, options) => {
     if (e.props.isFocused && !wasFocused) $.clock.after(0, () => void refresh($))
     wasFocused = e.props.isFocused === true
     const elements = $.ui.resolve(e)
-    const { Box, Text, Button, Input, Progress, Markdown, Select } = elements
+    const { Box, Text, Button, Input, Progress, Markdown } = elements
     // The terminal's table lists Svg too, but draws none there.
     const Svg = e.surface !== 'terminal' && 'Svg' in elements ? elements.Svg : undefined
     const isTerminal = e.surface === 'terminal'
@@ -1340,6 +1355,15 @@ export const register: Register = (on, options) => {
         const said = await fillEdit($, id)
         if (!said.startsWith(`todo ${id} is in`)) await say(said)
       }
+    }
+    const openRow = await read($, toolbarRow)
+    const setToolbar = (key: string | null) => async () => {
+      await update($, toolbarRow, () => key)
+    }
+    /** A toolbar button: its action done, the toolbar closes. */
+    const thenClose = (act: () => Promise<unknown>) => async () => {
+      await update($, toolbarRow, () => null)
+      await act()
     }
     const query = await read($, search)
     const tags = await read($, filter)
@@ -1801,10 +1825,11 @@ export const register: Register = (on, options) => {
         )}
 
         {sections(current).map((section, at) => {
-          // A hover scope is 1 to 64 characters, so it names the group by its place, not its name:
-          // a long heading would otherwise make the desktop refuse the whole pane.
+          // Names the group by its place, not its name, so a long heading makes no long key.
           const place = section.group === undefined || section.group === LOOSE ? 'loose' : String(current.groups.indexOf(section.group))
-          const headScope = `todo-head-${place}`
+          // Hover reveals hang on keyed Boxes, never on a hover scope: the desktop app draws a reveal under a
+          // hovered keyed Box, but none by scope (checked live, Claude.app 18.57950).
+          const headKey = `todo-head-${place}`
           const shown = section.rows.filter(row => shows(row.item))
           // Above the first heading there is no title to say "No match here" under.
           if (isFiltering && section.title === undefined && shown.length === 0) return undefined
@@ -1824,7 +1849,7 @@ export const register: Register = (on, options) => {
                   justifyContent="space-between"
                   alignItems="flex-start"
                   marginBottom={isFolded || isTerminal ? 0 : 'xs'}
-                  hover={canHover ? { scope: headScope } : undefined}
+                  key={headKey}
                 >
                   <Box flexDirection="row" alignItems="flex-start" flexShrink={1} minWidth={0}>
                     {/* The triangle alone is the button: beside a wrapped title it keeps its place.
@@ -1851,7 +1876,7 @@ export const register: Register = (on, options) => {
                     </Box>
                   </Box>
                   {canHover && !sorting && !isFiltering && doneIn(section.group) > 0 && (
-                    <Box flexShrink={0} display="none" hover={{ scope: headScope, display: 'flex' }}>
+                    <Box flexShrink={0} display="none" hover={{ display: 'flex' }}>
                       <Button key={section.group === LOOSE ? 'todo-clear-ungrouped' : `todo-clear-group-${section.title}`} plain onPress={ask({ group: section.group })}>
                         <Text size="caption" color="claude">✕ Clear Done</Text>
                       </Button>
@@ -1879,7 +1904,6 @@ export const register: Register = (on, options) => {
                     flexDirection="row"
                     alignItems="flex-start"
                     marginTop={!isTerminal && n > 0 ? 'xs' : 0}
-                    hover={canHover ? { scope: `todo-row-${key}` } : undefined}
                   >
                     {/* The box's button pulled back by the desktop's inset, in line with the text above. */}
                     <Box width={3} flexShrink={0} marginLeft={isTerminal ? 0 : DESKTOP_BUTTON_INSET}>
@@ -1905,6 +1929,45 @@ export const register: Register = (on, options) => {
                           </Box>
                         )}
                       </Box>
+                      {!sorting && canHover && openRow === key && (
+                        // A card under the title, a light border round it: every state, the item's own dimmed, then
+                        // ✎ Edit; ✕ at its right edge, where ⋯ stood, as ⋯ hides while it is open.
+                        <Box
+                          key={`todo-bar-${key}`}
+                          flexDirection="row"
+                          justifyContent="space-between"
+                          alignItems="center"
+                          gap="sm"
+                          borderStyle="single"
+                          borderDimColor
+                          paddingX="sm"
+                          paddingY="xs"
+                          marginTop="xs"
+                          marginBottom="xs"
+                        >
+                          <Box flexDirection="row" flexWrap="wrap" gap="sm" alignItems="center" flexShrink={1} minWidth={0}>
+                            {TOOLBAR_STATES.map(({ state, word, label }) =>
+                              // The item's own state is there, dimmed, but no button: nothing to change to.
+                              item.state === state ? (
+                                <Text size="caption" dimColor>{`${GLYPH[state]} ${label}`}</Text>
+                              ) : (
+                                <Button key={`todo-bar-${key}-${word}`} plain onPress={thenClose(set(i, () => state))}>
+                                  <Text size="caption">{`${GLYPH[state]} ${label}`}</Text>
+                                </Button>
+                              ),
+                            )}
+                            <Text size="caption" dimColor>·</Text>
+                            <Button key={`todo-edit-${key}`} plain onPress={thenClose(edit(i))}>
+                              <Text size="caption">✎ Edit</Text>
+                            </Button>
+                          </Box>
+                          <Box flexShrink={0}>
+                            <Button key={`todo-bar-close-${key}`} label="Close" plain dimColor onPress={setToolbar(null)}>
+                              <Text>✕</Text>
+                            </Button>
+                          </Box>
+                        </Box>
+                      )}
                       {description(item, key)}
                       {tagLine(item, key)}
                     </Box>
@@ -1918,20 +1981,12 @@ export const register: Register = (on, options) => {
                         </Button>
                       </Box>
                     )}
-                    {!sorting && canHover && (
-                      <Box flexShrink={0} flexDirection="row" display="none" hover={{ scope: `todo-row-${key}`, display: 'flex' }}>
-                        <Button key={`todo-edit-${key}`} plain onPress={edit(i)}>
-                          <Text size="caption" dimColor>
-                            {'✎ Edit  '}
-                          </Text>
+                    {!sorting && canHover && openRow !== key && (
+                      // ⋯ on hover opens the row's toolbar; gone while it is open, its ✕ in the same place.
+                      <Box flexShrink={0} height={1} display="none" hover={{ display: 'flex' }}>
+                        <Button key={`todo-more-${key}`} label="More" plain dimColor onPress={setToolbar(key)}>
+                          <Text>⋯</Text>
                         </Button>
-                        {/* Every state in one place, the current one selected; * makes the old current one half-done. */}
-                        <Select
-                          key={`todo-state-${key}`}
-                          options={STATE_OPTIONS}
-                          value={stateValue(item.state)}
-                          onSelect={(value: string) => set(i, () => stateOf(value))()}
-                        />
                       </Box>
                     )}
                   </Box>
@@ -1967,7 +2022,7 @@ export const register: Register = (on, options) => {
           {sorting
             ? '▲ ▼ move a task; at a group’s edge it moves into the next group'
             : canHover
-            ? 'Click a box to tick it · hover a row for more · ⓘ Help'
+            ? 'Click a box to tick it · ⋯ on a row for more · ⓘ Help'
             : '/todo x 12 · ? / * - o · ⓘ Help'}
         </Text>
       </Box>
