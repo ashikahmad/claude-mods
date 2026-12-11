@@ -1807,7 +1807,9 @@ export const register: Register = (on, options) => {
 
         {/* Add: at the top, where a new task is thought of. Gone while reordering. */}
         {current.path && !sorting && (
-          <Box key="todo-add-row" flexDirection="column" width="100%">
+          // A row whose one child grows: the desktop field takes the pane's width, not its own fixed one.
+          <Box key="todo-add-row" flexDirection="row" width="100%">
+            <Box key="todo-add-grow" flexGrow={1} flexShrink={1} minWidth={0} flexDirection="column">
             {/* A new key after each add empties the field. */}
             <Input
               key={`todo-add-${added}`}
@@ -1826,6 +1828,7 @@ export const register: Register = (on, options) => {
                 if (isFiltering && !matches({ state: ' ', text: body, notes: [] }, query, tags)) await closeSearch()
               }}
             />
+            </Box>
           </Box>
         )}
 
