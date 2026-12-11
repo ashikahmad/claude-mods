@@ -1541,13 +1541,29 @@ export const register: Register = (on, options) => {
       )
     }
     /** A header control: ⌕ or ⋯, full strength while what it opens shows. */
-    const headerToggle = (key: string, glyph: string, label: string, isOn: boolean, onPress: () => Promise<void>, hotkey?: string) => {
+    const headerToggle = (
+      key: string,
+      glyph: string,
+      label: string,
+      isOn: boolean,
+      onPress: () => Promise<void>,
+      hotkey?: string,
+      terminalText = glyph,
+    ) => {
+      // The terminal: a button with its chrome, `[ 🔎 ]`, wide to press and plain to see; the accent while open.
+      // With chrome its hotkey isn't drawn: Help and the footer name it.
+      if (isTerminal)
+        return (
+          <Button key={key} label={label} hotkey={hotkey} variant={isOn ? 'primary' : undefined} onPress={onPress}>
+            {terminalText}
+          </Button>
+        )
       const button = (
         <Button key={key} label={label} plain dimColor={!isOn} hotkey={hotkey} onPress={onPress}>
           <Text bold={isTerminal && isOn}>{glyph}</Text>
         </Button>
       )
-      if (isTerminal || !isOn) return button
+      if (!isOn) return button
       return (
         <Box key={`${key}-chip`} borderStyle="single" paddingX={0} paddingY={0} flexShrink={0}>
           {button}
@@ -1695,13 +1711,13 @@ export const register: Register = (on, options) => {
     /** Every tag in the list, in the order they first show; the active ones first. */
     const allTags = [...new Set(current.items.flatMap(tagsOf))]
     const offered = [...tags, ...allTags.filter(tag => !tags.includes(tag))].slice(0, MAX_TAG_CHIPS)
-    /** A ⋯ menu row: the entry, then a dim hint or mark at its trailing edge. */
     // The terminal menu's inner width, in cells: its longest entry, label, gap and hint. Every label it can show.
     const menuColumns = Math.max(
       ...[sorting ? 'Stop reordering ▲▼' : 'Reorder… ▲▼', 'Collapse notes', 'Hide done ✓', `Clear done… ${closed}`, 'Open file ↗', 'Help & shortcuts ✓'].map(
         label => label.length,
       ),
     )
+    /** A ⋯ menu row: the entry, then a dim hint or mark at its trailing edge. */
     const menuRow = (key: string, label: string, onPress: () => Promise<unknown>, hint?: string, hintColor?: 'success') => (
       <Box
         key={`${key}-row`}
@@ -1740,10 +1756,11 @@ export const register: Register = (on, options) => {
                     'Search',
                     showsSearch,
                     showsSearch ? closeSearch : async () => void (await update($, isSearchOpen, () => true)),
-                    // The terminal draws it as `/: ⌕`; a desktop draws a key cap beside the button, so none there.
+                    // A desktop draws a key cap beside the button, so the terminal alone has the hotkey.
                     isTerminal ? '/' : undefined,
+                    '🔎',
                   )}
-                {headerToggle('todo-menu', '⋯', 'More', isMenuShown, async () => void (await update($, isMenuOpen, was => !was)))}
+                {headerToggle('todo-menu', '⋯', 'More', isMenuShown, async () => void (await update($, isMenuOpen, was => !was)), undefined, 'Options')}
               </Box>
             )}
           </Box>

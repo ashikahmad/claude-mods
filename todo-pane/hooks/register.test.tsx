@@ -780,7 +780,10 @@ for (const surface of ['terminal', 'desktop'] as const) {
     // No field until ⌕, in the header before ⋯, opens it; / presses it while the pane has the keyboard.
     expect(await ui.find({ key: 'todo-search-0' })).toBeFalsy()
     const open = (await ui.find({ key: 'todo-search-open' })) as any
-    expect(open?.text).toBe('⌕')
+    // The terminal's is a button with chrome, `[ 🔎 ]`, as is `[ Options ]`; the desktop's a plain glyph.
+    expect(open?.text).toBe(surface === 'terminal' ? '🔎' : '⌕')
+    expect(open?.props.plain).toBe(surface === 'terminal' ? undefined : true)
+    expect(((await ui.find({ key: 'todo-menu' })) as any)?.text).toBe(surface === 'terminal' ? 'Options' : '⋯')
     expect(open?.props.label).toBe('Search')
     expect(open?.props.hotkey).toBe(surface === 'terminal' ? '/' : undefined)
     const header = ((await ui.findAll({ type: 'Box' })) as any[])
@@ -795,8 +798,10 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await ui.find({ key: 'todo-search-0' })).toBeTruthy()
     // In the terminal the field sits in a dim rounded border; the desktop draws a field of its own.
     expect(((await ui.find({ key: 'todo-search-row' })) as any)?.props.borderStyle).toBe(surface === 'terminal' ? 'round' : undefined)
-    // ⌕ Search stays, selected: not dimmed, and outlined on the desktop.
-    expect(((await ui.find({ key: 'todo-search-open' })) as any)?.props.dimColor).toBe(false)
+    // ⌕ Search stays, selected: not dimmed and outlined on the desktop, the accent `[ 🔎 ]` in the terminal.
+    const selected = (await ui.find({ key: 'todo-search-open' })) as any
+    if (surface === 'terminal') expect(selected?.props.variant).toBe('primary')
+    else expect(selected?.props.dimColor).toBe(false)
     expect(!!(await ui.find({ key: 'todo-search-open-chip' }))).toBe(surface === 'desktop')
     expect((await ui.find({ type: 'Text', text: /Write docs/ }))?.text).toBe('Write docs ^2')
     expect(await ui.find({ type: 'Text', text: /Polish/ })).toBeFalsy()
@@ -829,7 +834,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await ui.find({ key: 'todo-search-0' })).toBeFalsy()
 
     // Search: title and description, any case; the number is the file's.
-    expect(((await ui.find({ key: 'todo-search-open' })) as any)?.props.dimColor).toBe(true)
+    const closed = (await ui.find({ key: 'todo-search-open' })) as any
+    if (surface === 'terminal') expect(closed?.props.variant).toBeUndefined()
+    else expect(closed?.props.dimColor).toBe(true)
     await ui.press({ key: 'todo-search-open' })
     expect(await ui.find({ key: 'todo-search-clear' })).toBeFalsy() // ✕ only while there is text
     await ui.input({ key: 'todo-search-0', text: 'POLISH', kind: 'change' })
