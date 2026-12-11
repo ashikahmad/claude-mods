@@ -1845,8 +1845,15 @@ export const register: Register = (on, options) => {
               )}
             </Box>
             {offered.length > 0 && (
-              // Two cells between tags in the terminal, so each ✕ sits with its own tag.
-              <Box key="todo-filter-row" flexDirection="row" gap={isTerminal ? 'md' : 'xs'} flexWrap="wrap" alignItems="center">
+              // Two cells between tags in the terminal, so each ✕ sits with its own tag; no blank line between wrapped rows.
+              <Box
+                key="todo-filter-row"
+                flexDirection="row"
+                columnGap={isTerminal ? 2 : 'xs'}
+                rowGap={isTerminal ? 0 : 'xs'}
+                flexWrap="wrap"
+                alignItems="center"
+              >
                 <Text size="caption" dimColor>Filter:</Text>
                 {offered.map(tag => tagButton(tag, tags.includes(tag) ? `todo-filter-${tag}` : `todo-offer-${tag}`, tags.includes(tag)))}
               </Box>
@@ -1857,7 +1864,8 @@ export const register: Register = (on, options) => {
         {/* Add: at the top, where a new task is thought of. Gone while reordering. */}
         {current.path && !sorting && (
           // The desktop draws its field at a fixed width, whatever the box around it: the placeholder is short to fit.
-          <Box key="todo-add-row" flexDirection="column" width="100%">
+          // In the terminal a line of space after the search block, whose tags otherwise run into the field.
+          <Box key="todo-add-row" flexDirection="column" width="100%" marginTop={isTerminal && showsSearch ? 1 : 0}>
             {/* A new key after each add empties the field. */}
             <Input
               key={`todo-add-${added}`}

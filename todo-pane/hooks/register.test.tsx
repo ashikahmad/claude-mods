@@ -824,7 +824,10 @@ for (const surface of ['terminal', 'desktop'] as const) {
     // A tag in the filter row ends in ✕, and a tap there removes it; a row's tag has no ✕.
     expect((await ui.find({ key: 'todo-filter-bug' }))?.text).toBe('#bug ✕')
     // In the terminal, two cells between tags.
-    expect(((await ui.find({ key: 'todo-filter-row' })) as any)?.props.gap).toBe(surface === 'terminal' ? 'md' : 'xs')
+    const filterRow = ((await ui.find({ key: 'todo-filter-row' })) as any)?.props
+    expect([filterRow?.columnGap, filterRow?.rowGap]).toEqual(surface === 'terminal' ? [2, 0] : ['xs', 'xs'])
+    // In the terminal a line of space between the search block and the add field.
+    expect(((await ui.find({ key: 'todo-add-row' })) as any)?.props.marginTop).toBe(surface === 'terminal' ? 1 : 0)
     expect((await ui.find({ key: 'todo-tag-1-bug' }))?.text).toBe('#bug')
     await ui.press({ key: 'todo-filter-bug' })
     await ui.press({ key: 'todo-filter-ios' })
