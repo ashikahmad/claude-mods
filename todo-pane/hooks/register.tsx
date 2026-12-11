@@ -125,20 +125,10 @@ const MENU_BORDER = 'subtle'
 /** How far the desktop's note line is lowered beside ▷ and its tags, in lines: about four pixels. */
 const NOTE_LINE_NUDGE = 0.24
 /**
- * The desktop's hover tint for a ⋯ menu entry and a list row: grey at low alpha, so it reads on light and
- * dark alike, and ties a row's trailing ▶ ⋯ (or an entry's hint) to its text across a wide pane.
+ * The desktop's hover tint for a list row: grey at low alpha, so it reads on light and dark alike, and ties
+ * a row's trailing ▶ ⋯ to its title across a wide pane. Square: a round border for corners added space.
  */
 const HOVER_TINT = 'rgba(128,128,128,0.08)'
-/**
- * The desktop's hover on a menu entry or a row: a round border, clear until hovered, gives the tint rounded
- * corners (a hover restyles a border but adds none), the border tinted with it so it reads as one shape.
- */
-const HOVER_BOX = {
-  borderStyle: 'round',
-  // A clear colour the desktop takes, as it does the tint: the word 'transparent' fell back to the default.
-  borderColor: 'rgba(0,0,0,0)',
-  hover: { backgroundColor: HOVER_TINT, borderColor: HOVER_TINT },
-} as const
 /** How many tags the search block offers to filter by. */
 const MAX_TAG_CHIPS = 16
 
@@ -1713,7 +1703,6 @@ export const register: Register = (on, options) => {
         justifyContent="space-between"
         alignItems="center"
         gap="sm"
-        {...(canHover ? HOVER_BOX : {})}
       >
         <Button key={key} plain onPress={fromMenu(onPress)}>
           {label}
@@ -1759,7 +1748,8 @@ export const register: Register = (on, options) => {
         {/* ⋯: what acts on the list as a whole, in place under the header. Its border, the help's, the Clear question's
             and a row's strip are dim in the terminal only: dimmed, a desktop's border all but vanishes on a dark theme. */}
         {isMenuShown && current.path && (
-          <Box key="todo-menu-block" flexDirection="column" borderStyle="round" borderDimColor={isTerminal} borderColor={isTerminal ? undefined : MENU_BORDER} paddingX={1}>
+          // On the desktop the menu is as wide as its entries and sits under ⋯, so a hint stays near its label.
+          <Box key="todo-menu-block" alignSelf={isTerminal ? undefined : 'flex-end'} flexDirection="column" borderStyle="round" borderDimColor={isTerminal} borderColor={isTerminal ? undefined : MENU_BORDER} paddingX={1}>
             {total > 1 && !isFiltering && menuRow('todo-sort', sorting ? 'Stop reordering' : 'Reorder…', toggleSort, '▲▼')}
             {allKeys.length > 0 && menuRow('todo-expand', isAllOpen ? 'Collapse notes' : 'Expand notes', toggleAll)}
             {closed > 0 && menuRow('todo-hide', 'Hide done', async () => void (await update($, hideDone, was => !was)), hiding ? '✓' : undefined, hiding ? 'success' : undefined)}
@@ -2032,7 +2022,7 @@ export const register: Register = (on, options) => {
                     key={`todo-row-${key}`}
                     flexDirection="column"
                     marginTop={!isTerminal && n > 0 ? 'xs' : 0}
-                    {...(canHover ? HOVER_BOX : {})}
+                    {...(canHover ? { hover: { backgroundColor: HOVER_TINT } } : {})}
                   >
                     <Box flexDirection="row" alignItems="flex-start">
                       {/* The glyph's button pulled back by the desktop's inset, in line with the text above. */}
