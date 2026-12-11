@@ -9,7 +9,7 @@ import type { ClearScope, Collapsed, TodoItem, TodoState, TodoView } from '../ty
 //
 //   - [ ] to do         - [*] current (one at a time)
 //   - [/] half-done     - [x] done
-//   - [-] skipped (won't do)
+//   - [?] question      - [-] skipped (won't do)
 //
 // Order is priority. `## Name` headings group the items under them, and `#tag` in an item's
 // text tags it. Lines indented under an item are its notes. The engine watches the list and its
@@ -26,7 +26,7 @@ const DEFAULT_FOLDER = '~/ClaudeToDos'
 const OLD_FOLDER = 'Documents/ClaudeToDos'
 
 const view = atom({ plugin: 'todo-pane', key: 'view' } as const, { groups: [], items: [] } as TodoView, {
-  shape: 'view-3',
+  shape: 'view-4',
 })
 /** While on, each row shows ▲ ▼ in place of its other controls. */
 const isSorting = atom({ plugin: 'todo-pane', key: 'isSorting' } as const, false)
@@ -40,6 +40,13 @@ const expanded = atom({ plugin: 'todo-pane', key: 'expanded' } as const, [] as s
 const search = atom({ plugin: 'todo-pane', key: 'search' } as const, '')
 /** Whether ⌕ Search opened the field. A search or filter in place shows it too. */
 const isSearchOpen = atom({ plugin: 'todo-pane', key: 'isSearchOpen' } as const, false)
+/**
+ * The row whose toolbar ⋯ opened, by its row key; null for none. One at a time; the file doesn't change.
+ * A press, not a hover, keeps it: the desktop hides a hover reveal as soon as a popup takes the pointer.
+ */
+const toolbarRow = atom({ plugin: 'todo-pane', key: 'toolbarRow' } as const, null as string | null)
+/** Whether ⓘ Help opened its section. */
+const isHelpOpen = atom({ plugin: 'todo-pane', key: 'isHelpOpen' } as const, false)
 /** The tags the list is filtered by, lower case; an item shows when it has all of them. */
 const filter = atom({ plugin: 'todo-pane', key: 'filter' } as const, [] as string[])
 /**
@@ -47,6 +54,8 @@ const filter = atom({ plugin: 'todo-pane', key: 'filter' } as const, [] as strin
  * folded across sessions; null until the list's are loaded. The file doesn't change.
  */
 const collapsed = atom({ plugin: 'todo-pane', key: 'collapsed' } as const, null as Collapsed | null)
+/** How many characters of notes Expand All opens at most: one drawing holds 100,000 in all. */
+const EXPAND_CAP = 60_000
 /** How many done items "Keep Last" keeps. */
 const KEEP = 5
 /**
@@ -57,7 +66,27 @@ const DESKTOP_BUTTON_INSET = -0.5
 /** The desktop's gap above an item's tag line, in lines of its code font: a little less than `xs`. */
 const TAG_LINE_GAP = 0.15
 
-const ITEM = /^- \[([ xX*/-])\] ?(.*)$/
+const ITEM = /^- \[([ xX*/?-])\] ?(.*)$/
+/** An item's id, last on its line: ` ^12`. Numeric only: `^abc`, an Obsidian block id, stays in the title. */
+const ID = /\s+\^(\d+)\s*$/
+/** The id counter: the next id to give, never one given before. One line above the first item. */
+const COUNTER = /^\s*<!--\s*todo-pane next-id:\s*(\d+)\s*-->\s*$/
+const counterLine = (next: number) => `<!-- todo-pane next-id: ${next} -->`
+
+/**
+ * Where a counter with none in the file goes, among the first `end` lines: under the `# ` title, else
+ * under YAML front matter, else first.
+ */
+function counterSpot(lines: readonly string[], end: number): number {
+  const top = lines.slice(0, end).map(line => line.replace(/\r$/, ''))
+  const title = top.findIndex(line => /^#\s/.test(line))
+  if (title >= 0) return title + 1
+  if (top[0] === '---') {
+    const close = top.indexOf('---', 1)
+    if (close > 0) return close + 1
+  }
+  return 0
+}
 const GROUP = /^##\s+(.*?)\s*$/
 /** A tag: `#` and a letter, after a space or at the start; `#123` (an issue) is not one. */
 const TAG = /(^|\s)#([A-Za-z][\w-]*)/g
@@ -81,7 +110,25 @@ function progressSvg(fraction: number): string {
   )
 }
 
-const GLYPH: Record<TodoState, string> = { ' ': '⬜', '*': '▶️', '/': '⏸️', x: '✅', '-': '⏭️' }
+const GLYPH: Record<TodoState, string> = { ' ': '⬜', '*': '▶️', '/': '⏸️', '?': '❓', x: '✅', '-': '⏭️' }
+/** Each state's name, as toasts and help say it. */
+const STATE_NAME: Record<TodoState, string> = { ' ': 'To do', '*': 'Current', '/': 'Half-done', '?': 'Question', x: 'Done', '-': 'Skipped' }
+/** The desktop picker's options, in the order a list runs: each state's glyph and name. */
+const STATE_ORDER: TodoState[] = [' ', '*', '/', '?', 'x', '-']
+/** A state as a picker value: `o` for to do, as its command is, the others their own character. */
+const stateValue = (state: TodoState) => (state === ' ' ? 'o' : state)
+/**
+ * The row toolbar's state buttons, in the order work runs: each its glyph, the word its command uses, and
+ * that word as its key's end.
+ */
+const TOOLBAR_STATES: { state: TodoState; word: string; label: string }[] = [
+  { state: '*', word: 'start', label: 'Start' },
+  { state: '/', word: 'half', label: 'Half' },
+  { state: '?', word: 'ask', label: 'Ask' },
+  { state: 'x', word: 'done', label: 'Done' },
+  { state: '-', word: 'skip', label: 'Skip' },
+  { state: ' ', word: 'reset', label: 'Reset' },
+]
 /** Done or skipped: nothing left to do. Hide and Clear treat both alike. */
 const isClosed = (state: TodoState) => state === 'x' || state === '-'
 
@@ -98,6 +145,10 @@ type Doc = {
   items: TodoItem[]
   /** Each parsed item's line in the file, for a change that rewrites only that line. */
   lineOf?: Map<TodoItem, number>
+  /** The next id, as the counter comment above the first item gives it; undefined with none. */
+  next?: number
+  /** The counter comment's line in the file. */
+  counterAt?: number
 }
 
 // -----------------------------------------------------------------------------
@@ -113,7 +164,16 @@ function parse(text: string): Doc {
   let group: string | undefined
   let started = false
   // Only the end is trimmed, so a line's number is its number in the file.
+  let next: number | undefined
+  let counterAt: number | undefined
   for (const [n, line] of text.replace(/\s+$/, '').split(/\r?\n/).entries()) {
+    // The counter, read anywhere above the first item, and kept apart from the lines around it.
+    const counter = items.length === 0 ? COUNTER.exec(line) : null
+    if (counter) {
+      next = Number(counter[1])
+      counterAt = n
+      continue
+    }
     const heading = GROUP.exec(line)
     if (heading) {
       group = heading[1]
@@ -126,7 +186,9 @@ function parse(text: string): Doc {
     if (found) {
       started = true
       const state = (found[1] === 'X' ? 'x' : found[1]) as TodoState
-      const item: TodoItem = { state, text: found[2], notes: [], group }
+      const id = ID.exec(found[2]!)
+      const item: TodoItem = { state, text: id ? found[2]!.slice(0, id.index) : found[2]!, notes: [], group }
+      if (id) item.id = Number(id[1])
       items.push(item)
       lineOf.set(item, n)
     } else if (items.length > 0 && items[items.length - 1].group === group) {
@@ -142,7 +204,7 @@ function parse(text: string): Doc {
     while (item.notes.length > 0 && item.notes[item.notes.length - 1].trim() === '') item.notes.pop()
   }
   for (const name of groups) trimBlanks(intros[name])
-  return { preamble, groups, intros, items, lineOf }
+  return { preamble, groups, intros, items, lineOf, next, counterAt }
 }
 
 function trimBlanks(lines: string[]) {
@@ -158,6 +220,14 @@ function sortByGroup(doc: Doc) {
     .map(([item]) => item)
 }
 
+/**
+ * The name Ungrouped goes by where a group's is expected (a fold, a Clear Done): no heading can hold it.
+ * Ungrouped is the items above the first `## heading`; new items land at its end.
+ */
+const LOOSE = '\u0000ungrouped'
+/** A group's name as shown: Ungrouped for the items under no heading. */
+const groupName = (group: string) => (group === LOOSE ? 'Ungrouped' : group)
+
 /** The group an `@word` names: the first whose name starts with it, else contains it. */
 function findGroup(doc: Doc, word: string): string | undefined {
   const w = word.toLowerCase()
@@ -168,8 +238,12 @@ function format(doc: Doc): string {
   const lines = [...doc.preamble]
   while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop()
   if (lines.length > 0) lines.push('')
+  // The counter goes back where it was, or right under the title; a list with no items has none yet.
+  if (doc.next !== undefined && (doc.items.length > 0 || doc.counterAt !== undefined)) {
+    lines.splice(counterSpot(lines, lines.length), 0, counterLine(doc.next))
+  }
   const write = (item: TodoItem) => {
-    lines.push(`- [${item.state}] ${item.text}`)
+    lines.push(`- [${item.state}] ${item.text}${item.id !== undefined ? ` ^${item.id}` : ''}`)
     lines.push(...item.notes)
   }
   doc.items.filter(item => item.group === undefined).forEach(write)
@@ -188,8 +262,8 @@ function header(place: Place): string[] {
     `# TODO · ${baseName(place.folder)}`,
     '',
     `Folder: ${place.folder}`,
-    'States: `[ ]` to do · `[*]` current · `[/]` half-done · `[x]` done · `[-]` skipped. Order is priority.',
-    '`## Name` headings group items; `#tag` in an item tags it.',
+    'States: `[ ]` to do · `[*]` current · `[/]` half-done · `[?]` question · `[x]` done · `[-]` skipped. Order is priority.',
+    '`## Name` headings group items; new ones go above the first, ungrouped; `#tag` in an item tags it; ` ^12` at the end of an item is its id.',
   ]
 }
 
@@ -213,7 +287,9 @@ const tagsOf = (item: TodoItem) => tagsIn([item.text, ...item.notes].join('\n'))
 /** Whether an item shows under the search text and the tag filter. */
 function matches(item: TodoItem, query: string, tags: readonly string[]): boolean {
   const q = query.trim().toLowerCase()
-  if (q && ![item.text, ...item.notes].join('\n').toLowerCase().includes(q)) return false
+  // An id, as 12 or ^12, finds that item too.
+  const isId = item.id !== undefined && idIn(q) === item.id
+  if (q && !isId && ![item.text, ...item.notes].join('\n').toLowerCase().includes(q)) return false
   const own = tagsOf(item)
   return tags.every(tag => own.includes(tag))
 }
@@ -374,7 +450,7 @@ async function setCollapsed($: EngineInterface, path: string, group: string, isF
   try {
     for (let tries = 0; tries < 3; tries++) {
       const held = await $.store.get(key, { isVersioned: true })
-      const kept = strings(held.value).filter(g => g !== group && live.includes(g))
+      const kept = strings(held.value).filter(g => g !== group && (live.includes(g) || g === LOOSE))
       const groups = isFolded ? [...kept, group] : kept
       const done =
         groups.length > 0
@@ -387,6 +463,85 @@ async function setCollapsed($: EngineInterface, path: string, group: string, isF
   }
 }
 
+/** The store key for the next id a list's counter has reached: a copy, so a lost comment never brings old ids back. */
+const nextKey = (path: string) => `next-id ${path}`
+
+/** The next id the store holds for a list; 0 when it holds none or can't be read. */
+async function storedNext($: EngineInterface, path: string): Promise<number> {
+  try {
+    const value = await $.store.get(nextKey(path))
+    return typeof value === 'number' && Number.isInteger(value) ? value : 0
+  } catch {
+    return 0
+  }
+}
+
+/** Raises the store's copy of the counter to `next`; a higher one, from another session, stays. */
+async function storeNext($: EngineInterface, path: string, next: number) {
+  try {
+    for (let tries = 0; tries < 3; tries++) {
+      const held = await $.store.get(nextKey(path), { isVersioned: true })
+      if (typeof held.value === 'number' && held.value >= next) return
+      if ((await $.store.set(nextKey(path), next, { ifVersion: held.version })).isSet) return
+    }
+  } catch {
+    // The file's counter still holds it; the store is tried again at the next write.
+  }
+}
+
+/** What giving ids did: the items given one, and what to tell the person. */
+type Given = { items: TodoItem[]; said: string[] }
+
+/**
+ * Gives an id to each item without one, in file order, from the counter: the highest of the file's
+ * counter, the store's copy and the highest id + 1, so an id is never given twice. Of two items with one
+ * id, the id stays with the one the pane last showed under it (`seen`), else the first; the other gets a
+ * new one. A list with no items is left as it is.
+ */
+function giveIds(doc: Doc, stored: number, seen: readonly TodoItem[]): Given {
+  const given: Given = { items: [], said: [] }
+  if (doc.items.length === 0) return given
+  const top = Math.max(0, ...doc.items.map(item => item.id ?? 0))
+  if (top > 0 && (doc.next === undefined || doc.next < stored)) {
+    given.said.push(`The id counter was missing or behind; it is ${Math.max(stored, top + 1)} again.`)
+  }
+  let next = Math.max(doc.next ?? 0, stored, top + 1, 1)
+  const copies: { id: number; item: TodoItem }[] = []
+  for (const id of new Set(doc.items.flatMap(item => (item.id === undefined ? [] : [item.id])))) {
+    const same = doc.items.filter(item => item.id === id)
+    if (same.length < 2) continue
+    const shown = seen.find(item => item.id === id)
+    const keeper = same.find(item => item.text === shown?.text) ?? same[0]!
+    for (const item of same) {
+      if (item === keeper) continue
+      item.id = undefined
+      copies.push({ id, item })
+    }
+  }
+  for (const item of doc.items) {
+    if (item.id !== undefined) continue
+    item.id = next++
+    given.items.push(item)
+  }
+  for (const { id, item } of copies) given.said.push(`Two items had id ${id}; the copy is now ${item.id}.`)
+  doc.next = next
+  return given
+}
+
+/** Whether a list needs ids given: an item without one, two with one, or a counter missing or behind. */
+function needsIds(doc: Doc, stored: number): boolean {
+  if (doc.items.length === 0) return false
+  const ids = doc.items.map(item => item.id)
+  if (ids.includes(undefined) || new Set(ids).size < ids.length) return true
+  const top = Math.max(...(ids as number[]))
+  return doc.next === undefined || doc.next <= top || doc.next < stored
+}
+
+/** Tells what giving ids said, as toasts. */
+async function tell($: EngineInterface, given: Given) {
+  for (const line of given.said) await $.ui.toast(line)
+}
+
 /** Reads the file as it is now, changes it, writes it back and redraws. */
 async function change($: EngineInterface, edit: (doc: Doc) => string | void): Promise<string> {
   try {
@@ -395,15 +550,22 @@ async function change($: EngineInterface, edit: (doc: Doc) => string | void): Pr
     const doc: Doc = exists
       ? parse(await $.fs.read(place.path))
       : { preamble: header(place), groups: [], intros: {}, items: [] }
+    const stored = await storedNext($, place.path)
+    const seen = (await read($, view)).items
+    // Ids first, so the edit can name items by them; then again, for the items it added.
+    const given = giveIds(doc, stored, seen)
     const problem = edit(doc)
     if (problem) {
       // The file may have changed under the view: show it as it is.
       await refresh($)
       return problem
     }
+    giveIds(doc, stored, seen)
     sortByGroup(doc)
     await $.fs.write(place.path, format(doc))
+    if (doc.next !== undefined) await storeNext($, place.path, doc.next)
     await refresh($, true)
+    await tell($, given)
     return ''
   } catch (error) {
     return `Couldn’t change the list: ${error}`
@@ -411,64 +573,45 @@ async function change($: EngineInterface, edit: (doc: Doc) => string | void): Pr
 }
 
 /** An item as the pane last drew it: what an action pressed or a number typed meant. */
-type Seen = { text: string; group?: string }
+type Seen = { id?: number; text: string; group?: string }
 
 /**
  * Where the item drawn at `i` as `seen` is in the file now. The file may have changed since the draw
- * (Claude, an editor, another session), so a number alone could name another item. Still at `i`,
- * else the one item with its text in its group, else the one with its text anywhere. A string says
- * why not: gone, or there more than once. Without `seen`, `i` as it is.
+ * (Claude, an editor, another session). An item drawn with an id is the one with that id (of two, the
+ * one with its text). One drawn before it had an id: still at `i`, else the one item with its text in
+ * its group, else the one with its text anywhere. A string says why not. Without `seen`, `i` as it is.
  */
 function pick(doc: Doc, i: number, seen: Seen | undefined): number | string {
   if (!seen) return i >= 0 && i < doc.items.length ? i : `No item ${i + 1}.`
+  if (seen.id !== undefined) {
+    const found = doc.items.flatMap((item, n) => (item.id === seen.id ? [n] : []))
+    const same = found.filter(n => doc.items[n]!.text === seen.text)
+    if (found.length === 1) return found[0]!
+    if (same.length === 1) return same[0]!
+    return `The list changed: todo ${seen.id} is gone or there more than once now. Nothing was changed.`
+  }
   const isIt = (item: TodoItem | undefined, inGroup: boolean) =>
     item !== undefined && item.text === seen.text && (!inGroup || item.group === seen.group)
   if (isIt(doc.items[i], true)) return i
   for (const inGroup of [true, false]) {
     const found = doc.items.flatMap((item, n) => (isIt(item, inGroup) ? [n] : []))
-    if (found.length === 1) return found[0]
+    if (found.length === 1) return found[0]!
     if (found.length > 1) break
   }
   return `The list changed: “${seen.text}” is gone or there more than once now. Nothing was changed.`
 }
 
-/**
- * As `change`, for an edit that only sets states: it rewrites the state character on each line whose
- * item changed, and leaves every other byte of the file as written (blank lines, repeated headings,
- * code blocks, line endings). `change` writes the whole list back in its own format.
- */
-async function changeStates($: EngineInterface, edit: (doc: Doc) => string | void): Promise<string> {
-  try {
-    const place = await locate($)
-    if (!(await $.fs.exists(place.path))) return change($, edit)
-    const text = await $.fs.read(place.path)
-    const doc = parse(text)
-    const before = doc.items.map(item => item.state)
-    const problem = edit(doc)
-    if (problem) {
-      await refresh($)
-      return problem
-    }
-    // Split on \n alone: a \r stays at its line's end, so joining gives the file back byte for byte.
-    const lines = text.split('\n')
-    for (const [i, item] of doc.items.entries()) {
-      if (item.state === before[i]) continue
-      const n = doc.lineOf?.get(item)
-      if (n === undefined || !ITEM.test(lines[n].replace(/\r$/, ''))) throw new Error(`line of “${item.text}” not found`)
-      lines[n] = `${lines[n].slice(0, 3)}${item.state}${lines[n].slice(4)}`
-    }
-    await $.fs.write(place.path, lines.join('\n'))
-    await refresh($, true)
-    return ''
-  } catch (error) {
-    return `Couldn’t change the list: ${error}`
-  }
+/** Writes `id` last on an item's line, in place of any it had; the line's `\r` stays at its end. */
+function withId(line: string, id: number): string {
+  const cr = line.endsWith('\r') ? '\r' : ''
+  const body = line.slice(0, line.length - cr.length).replace(ID, '').replace(/\s+$/, '')
+  return `${body} ^${id}${cr}`
 }
 
 /**
  * As `change`, for an edit made to the file's lines themselves: `edit` gets the parsed list and the
  * lines (each `\r` kept at its line's end) and changes only the lines it means to; every other byte
- * stays as written.
+ * stays as written. Ids are given first, each on its own item's line, and the counter set last.
  */
 async function changeLines($: EngineInterface, edit: (doc: Doc, lines: string[]) => string | void): Promise<string> {
   try {
@@ -476,17 +619,67 @@ async function changeLines($: EngineInterface, edit: (doc: Doc, lines: string[])
     const text = (await $.fs.exists(place.path)) ? await $.fs.read(place.path) : ''
     const doc = parse(text)
     const lines = text.split('\n')
+    const stored = await storedNext($, place.path)
+    const given = giveIds(doc, stored, (await read($, view)).items)
+    for (const item of given.items) {
+      const n = doc.lineOf?.get(item)
+      if (n === undefined || !ITEM.test(lines[n]!.replace(/\r$/, ''))) throw new Error(`line of “${item.text}” not found`)
+      lines[n] = withId(lines[n]!, item.id!)
+    }
     const problem = edit(doc, lines)
     if (problem) {
       await refresh($)
       return problem
     }
+    if (doc.next !== undefined) {
+      // Above the first item, so no edit of an item's lines has moved it.
+      const cr = text.includes('\r\n') ? '\r' : ''
+      if (doc.counterAt !== undefined) lines[doc.counterAt] = counterLine(doc.next) + cr
+      else {
+        const first = lines.findIndex(line => ITEM.test(line.replace(/\r$/, '')))
+        lines.splice(counterSpot(lines, first < 0 ? lines.length : first), 0, counterLine(doc.next) + cr)
+      }
+    }
     await $.fs.write(place.path, lines.join('\n'))
+    if (doc.next !== undefined) await storeNext($, place.path, doc.next)
     await refresh($, true)
+    await tell($, given)
     return ''
   } catch (error) {
     return `Couldn’t change the list: ${error}`
   }
+}
+
+/**
+ * As `changeLines`, for an edit that only sets states: it rewrites the state character on each line
+ * whose item changed. `change` writes the whole list back in its own format.
+ */
+async function changeStates($: EngineInterface, edit: (doc: Doc) => string | void): Promise<string> {
+  const place = await locate($)
+  if (!(await $.fs.exists(place.path))) return change($, edit)
+  return changeLines($, (doc, lines) => {
+    const before = doc.items.map(item => item.state)
+    const problem = edit(doc)
+    if (problem) return problem
+    for (const [i, item] of doc.items.entries()) {
+      if (item.state === before[i]) continue
+      const n = doc.lineOf?.get(item)
+      if (n === undefined || !ITEM.test(lines[n]!.replace(/\r$/, ''))) throw new Error(`line of “${item.text}” not found`)
+      lines[n] = `${lines[n]!.slice(0, 3)}${item.state}${lines[n]!.slice(4)}`
+    }
+  })
+}
+
+/**
+ * Gives ids to a list that needs them, keeping every other byte: at the end of Claude's turn, so an edit
+ * Claude is making never meets a file changed under it. Nothing is written when nothing is missing.
+ */
+async function fillIds($: EngineInterface) {
+  const place = await locate($)
+  if (!(await $.fs.exists(place.path))) return
+  if (!needsIds(parse(await $.fs.read(place.path)), await storedNext($, place.path))) return
+  const said = await changeLines($, () => {})
+  if (said) await $.ui.toast(said)
 }
 
 /**
@@ -540,12 +733,12 @@ function setState(item: TodoItem, state: TodoState, doc: Doc) {
 }
 
 /**
- * Removes done and skipped items, in one group or everywhere, keeping the `keep` lowest in the list
+ * Removes done and skipped items, in one group (LOOSE for Ungrouped) or everywhere, keeping the `keep` lowest in the list
  * (the latest finished, as the list runs). A group emptied by this goes too; a group
  * that was empty already stays. Returns how many were removed.
  */
 function clearDone(doc: Doc, group: string | undefined, keep: number): number {
-  const inScope = (item: TodoItem) => isClosed(item.state) && (group === undefined || item.group === group)
+  const inScope = (item: TodoItem) => isClosed(item.state) && (group === undefined || (item.group ?? LOOSE) === group)
   const done = doc.items.filter(inScope)
   const gone = new Set(done.slice(0, Math.max(0, done.length - keep)))
   if (gone.size === 0) return 0
@@ -562,58 +755,144 @@ function clearDone(doc: Doc, group: string | undefined, keep: number): number {
 }
 
 /** A press on a box ticks it as a checkbox does: anything open → done, done or skipped → to do. */
-const TICK: Record<TodoState, TodoState> = { ' ': 'x', '*': 'x', '/': 'x', x: ' ', '-': ' ' }
+const TICK: Record<TodoState, TodoState> = { ' ': 'x', '*': 'x', '/': 'x', '?': 'x', x: ' ', '-': ' ' }
 
 const USAGE = [
   '/todo                     open the pane',
-  '/todo add [@group] <text> add at the end of a group, the last one by default (add! puts it on top)',
+  '/todo add [<id|>id|@group] <text> [^n]  add just before or after an item, or at the end of a group (@group! its top); the end of Ungrouped by default',
   '/todo group <name>        add a group',
-  '/todo start <n>           make it current (the current one becomes half-done)',
-  '/todo half|done|skip|reset <n>  set its state (skip: won’t do)',
-  '/todo mv <n> <to>|@group  move it to a place (priority) or to the end of a group',
-  '/todo edit <n> <text>     rename it',
-  '/todo append <n> <text>   add to the end of its title (a #tag it has already is left out)',
-  '/todo note <n> <text>     add a line to its description',
-  '/todo rm <n>              remove it',
+  '/todo start <id>          make it current (the current one becomes half-done); also /todo * <id>',
+  '/todo half|ask|done|skip|reset <id> [<id>…]  set the state of one or more; also / ? x - o',
+  '/todo mv <id> <id|>id|@group  move it just before or after another item, or to the end of a group (@group! its top)',
+  '/todo edit <id>           put the item in the prompt box to change it',
+  '/todo note <id> <text>    add a line to its description',
+  '/todo rm <id>|@group      remove it; a group: its done items go, the rest move to Ungrouped (rm @- is clear @-)',
   '/todo clear [@group] [keep <n>]  remove done and skipped items (a group left empty goes too)',
+  '/todo renumber            give the items 1, 2, 3… in file order (asks first)',
   '/todo open | path         open the file, or show where it is',
+  '/todo help                what each state and command does',
+  '@-                        Ungrouped, the items above the first group: mv 12 @-, @-! its top, clear @-',
 ].join('\n')
 
+/**
+ * Puts an item in the prompt box, to change and send back: `/todo edit 12 <title>` on the first line,
+ * its notes under it, one line each, their shared indent removed. Only an empty box is filled, so
+ * nothing typed is lost.
+ */
+async function fillEdit($: EngineInterface, id: number): Promise<string> {
+  const place = await locate($)
+  const doc = (await $.fs.exists(place.path)) ? parse(await $.fs.read(place.path)) : undefined
+  const item = doc?.items.find(other => other.id === id)
+  if (!item) return `No todo ${id}.`
+  if ((await $.prompt.read()).text.trim() !== '') return 'The prompt box has text in it: clear it, then edit again.'
+  const draft = [`/todo edit ${id} ${item.text}`, ...allNotes(item, true)].join('\n')
+  const filled = await $.prompt.fill({ text: draft })
+  if (!filled.isFilled) return `Couldn’t fill the prompt box. Send this, changed:\n${draft}`
+  return `todo ${id} is in the prompt box: change it and send it.`
+}
+
+/** What ⓘ Help shows and /todo help prints: each state, how items are named, the commands. */
+const HELP = [
+  'States: the box, as written in the file, and the command that sets it.',
+  ...STATE_ORDER.map(state => {
+    const word = { ' ': 'reset', '*': 'start', '/': 'half', '?': 'ask', x: 'done', '-': 'skip' }[state]
+    const what = { ' ': 'to do', '*': 'current, one at a time', '/': 'half-done', '?': 'question: needs a review, or has a question or a doubt', x: 'done', '-': 'skipped: won’t do' }[state]
+    return `${GLYPH[state]}  [${state}]  ${what} · /todo ${stateValue(state)} <id> or /todo ${word} <id>`
+  }),
+  'Items are named by their id, the muted number before the title: todo 12, or ^12 in a command. It stays the same as items move.',
+  'Notes are markdown. A checkbox in a note is changed with /todo edit <id>.',
+  '',
+  'Commands:',
+  USAGE,
+]
+
+/** How a toast or a reply names an item: by its id, its title quoted. */
+const named = (item: TodoItem) => `todo ${item.id ?? '·'} “${item.text}”`
+
+/** An id as typed: `12` or `^12`. */
+const idIn = (word: string | undefined) => {
+  const found = /^\^?(\d+)$/.exec(word ?? '')
+  return found ? Number(found[1]) : undefined
+}
+
+/** A `@group` word, `!` at its end for the group's top; `@-` is Ungrouped. */
+const groupIn = (word: string | undefined) => {
+  if (!word?.startsWith('@')) return undefined
+  const name = word.slice(1).replace(/!$/, '')
+  return { name, isTop: word.endsWith('!'), isLoose: name === '-' }
+}
+/** A bare `@` names no group: refused, as matching every name it would pick the first group. */
+const NO_NAME = 'Name a group after @, or write @- for Ungrouped.'
+/** The group a `@word` names in this list: undefined for `@-`, or what to say when there is none. */
+const groupFor = (doc: Doc, target: { name: string; isLoose: boolean }): { group: string | undefined } | string =>
+  target.isLoose ? { group: undefined } : findGroup(doc, target.name) !== undefined
+    ? { group: findGroup(doc, target.name) }
+    : `No group "${target.name}". Groups: ${doc.groups.join(', ') || 'none'}; @- is Ungrouped.`
+
 async function runCommand($: EngineInterface, args: string): Promise<string> {
-  const [verb = '', ...rest] = args.trim().split(/\s+/).filter(Boolean)
-  const text = args.trim().slice(verb.length).trim()
-  const index = (s: string | undefined, doc: Doc) => {
-    const n = Number(s)
-    return Number.isInteger(n) && n >= 1 && n <= doc.items.length ? n - 1 : -1
-  }
-  // Numbers are read off the pane: item n is the one it showed as n, wherever that is in the file now.
-  const shown = await read($, view)
+  const [said0 = '', ...rest] = args.trim().split(/\s+/).filter(Boolean)
+  // `mv!` puts it on top, as `@group!` does; `add!` is gone, and said so. A bare `@` names nothing.
+  const isTop = /^(add|mv)!$/.test(said0)
+  const verb = isTop ? said0.slice(0, -1) : said0
+  const atWords = verb === 'clear' ? rest.filter(word => word.startsWith('@')) : verb === 'mv' ? [rest[1]] : verb === 'add' || verb === 'rm' ? [rest[0]] : []
+  if (atWords.some(word => word !== undefined && groupIn(word)?.name === '')) return NO_NAME
+  const text = args.trim().slice(said0.length).trim()
+  // An id names the item with that id, wherever it is in the file now; never a place.
   const numbered = (s: string | undefined, doc: Doc): number | string => {
-    const n = Number(s)
-    if (!Number.isInteger(n) || n < 1) return `No item ${s ?? ''}.`
-    return pick(doc, n - 1, shown.path ? shown.items[n - 1] : undefined)
+    const id = idIn(s)
+    if (id === undefined) return `Not an id: ${s ?? ''}. Items are named by the number the pane shows, as 12 or ^12.`
+    const at = doc.items.findIndex(item => item.id === id)
+    return at >= 0 ? at : `No todo ${id}.`
   }
-  const noGroup = (word: string, doc: Doc) => `No group "${word}". Groups: ${doc.groups.join(', ') || 'none'}.`
-  const states: Record<string, TodoState> = { start: '*', half: '/', done: 'x', skip: '-', reset: ' ' }
+  const states: Record<string, TodoState> = {
+    start: '*', half: '/', ask: '?', done: 'x', skip: '-', reset: ' ',
+    '*': '*', '/': '/', '?': '?', x: 'x', X: 'x', '-': '-', o: ' ',
+  }
 
   switch (verb) {
     case '':
       await $.ui.open({ id: PANE, title: TITLE })
       await refresh($, true)
       return 'TODO pane opened.'
-    case 'add':
-    case 'add!': {
-      const named = rest[0]?.startsWith('@') ? rest[0].slice(1) : undefined
-      const body = named !== undefined ? text.slice(rest[0].length).trim() : text
-      if (!body) return 'Usage: /todo add [@group] <text>'
+    case 'add': {
+      if (isTop) return 'add! is gone: write /todo add @group! <text> for the top of a group, or <4 or >4 for just before or after todo 4.'
+      // Where it goes, as `mv` says it: `<4` just before todo 4, `>4` just after it, `@group[!]` a group's end or top.
+      const target = groupIn(rest[0])
+      const by = /^([<>])\^?(\d+)$/.exec(rest[0] ?? '')
+      if (/^[<>]\^?\d+!$/.test(rest[0] ?? '')) return `! is for a group's top only: write ${rest[0]!.slice(0, -1)} without it.`
+      let body = target || by ? text.slice(rest[0]!.length).trim() : text
+      const asked = ID.exec(body)
+      if (asked) body = body.slice(0, asked.index)
+      if (!body) return 'Usage: /todo add [<id|>id|@group[!]|@-] <text> [^n]'
       let into: string | undefined
+      let where = ''
+      let hasGroups = false
+      const item: TodoItem = { state: ' ', text: body, notes: [] }
       const said = await change($, doc => {
-        into = named !== undefined ? findGroup(doc, named) : doc.groups[doc.groups.length - 1]
-        if (named !== undefined && !into) return noGroup(named, doc)
-        const item: TodoItem = { state: ' ', text: body, notes: [], group: into }
-        verb === 'add!' ? doc.items.unshift(item) : doc.items.push(item)
+        const at = by ? doc.items.findIndex(other => other.id === Number(by[2])) : -1
+        if (by && at < 0) return `No todo ${by[2]}.`
+        // With no place named, the end of Ungrouped: capture first, file it in a group later.
+        const found = target ? groupFor(doc, target) : { group: undefined }
+        if (typeof found === 'string') return found
+        into = by ? doc.items[at]!.group : found.group
+        hasGroups = doc.groups.length > 0
+        if (asked) {
+          const id = Number(asked[1])
+          const next = doc.next ?? 1
+          if (doc.items.some(other => other.id === id)) return `todo ${id} is taken. Leave the id out, and the next one is given.`
+          if (id > next || id < 1) return `The next id is ${next}; ^${id} is past it.`
+          item.id = id
+        }
+        item.group = into
+        if (by) {
+          // It joins the group of the item it goes next to.
+          doc.items.splice(by[1] === '<' ? at : at + 1, 0, item)
+          where = ` ${by[1] === '<' ? 'before' : 'after'} todo ${by[2]}`
+          return
+        }
+        target?.isTop ? doc.items.unshift(item) : doc.items.push(item)
       })
-      return said || `Added${into ? ` to ${into}` : ''}: ${body}`
+      return said || `Added${where || (into ? ` to ${into}` : hasGroups ? ' to Ungrouped' : '')}: ${named(item)}`
     }
     case 'group': {
       if (!text) return 'Usage: /todo group <name>'
@@ -626,97 +905,197 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
     }
     case 'start':
     case 'half':
+    case 'ask':
     case 'done':
     case 'skip':
-    case 'reset': {
-      let title = ''
-      let at = 0
+    case 'reset':
+    case '*':
+    case '/':
+    case '?':
+    case 'x':
+    case 'X':
+    case '-':
+    case 'o': {
+      const to = states[verb]!
+      if (rest.length === 0) return `Usage: /todo ${verb} <id> [<id>…]`
+      if (to === '*' && rest.length > 1) return 'Only one item can be current: /todo start <id>'
+      const names: string[] = []
       const said = await changeStates($, doc => {
-        const i = numbered(rest[0], doc)
-        if (typeof i === 'string') return i
-        title = doc.items[i].text
-        at = i
-        setState(doc.items[i], states[verb], doc)
+        const picked: number[] = []
+        for (const word of rest) {
+          const i = numbered(word, doc)
+          if (typeof i === 'string') return i
+          if (!picked.includes(i)) picked.push(i)
+        }
+        for (const i of picked) {
+          names.push(named(doc.items[i]!))
+          setState(doc.items[i]!, to, doc)
+        }
       })
-      return said || `${verb}: ${at + 1}. ${title}`
+      return said || `${STATE_NAME[to]}: ${names.join(' · ')}`
     }
     case 'mv': {
+      const usage = 'Usage: /todo mv <id> <id|>id|@group[!]|@-  (<4 just before todo 4, >4 just after it, @- Ungrouped)'
+      const target = groupIn(rest[1])
+      const by = /^([<>])\^?(\d+)$/.exec(rest[1] ?? '')
+      if (rest[1] !== undefined && idIn(rest[1]) !== undefined) {
+        return `Write <${idIn(rest[1])} to put it just before todo ${idIn(rest[1])}, or >${idIn(rest[1])} just after it.`
+      }
+      if (rest[0] === undefined || (rest[1] === undefined && !isTop) || (rest[1] !== undefined && !target && !by)) return usage
+      let moved: TodoItem | undefined
+      let where = ''
       const said = await change($, doc => {
         const from = numbered(rest[0], doc)
-        if (typeof from === 'string') return rest[0] && Number(rest[0]) >= 1 ? from : 'Usage: /todo mv <n> <to>|@group'
-        if (rest[1]?.startsWith('@')) {
-          const group = findGroup(doc, rest[1].slice(1))
-          if (!group) return noGroup(rest[1].slice(1), doc)
-          const [item] = doc.items.splice(from, 1)
-          doc.items.push({ ...item, group })
+        if (typeof from === 'string') return from
+        const [item] = doc.items.splice(from, 1)
+        moved = item!
+        if (by) {
+          const id = Number(by[2])
+          const at = doc.items.findIndex(other => other.id === id)
+          if (at < 0) return id === item!.id ? 'An item can’t move next to itself.' : `No todo ${id}.`
+          // It joins the group of the item it moves next to.
+          item!.group = doc.items[at]!.group
+          doc.items.splice(by[1] === '<' ? at : at + 1, 0, item!)
+          where = `${by[1] === '<' ? 'before' : 'after'} todo ${id}`
           return
         }
-        const to = index(rest[1], doc)
-        if (to < 0) return 'Usage: /todo mv <n> <to>|@group'
-        const [item] = doc.items.splice(from, 1)
-        // It joins the group of the item whose place it takes.
-        const target = doc.items[Math.min(to, doc.items.length - 1)]
-        doc.items.splice(to, 0, { ...item, group: target ? target.group : item.group })
+        // To a group's end, or its top: `@group!`, or `mv!`, in its own group when none is named. `@-` is Ungrouped.
+        const found = target ? groupFor(doc, target) : { group: item!.group }
+        if (typeof found === 'string') return found
+        const group = found.group
+        item!.group = group
+        const top = isTop || target?.isTop === true
+        top ? doc.items.unshift(item!) : doc.items.push(item!)
+        where = `to the ${top ? 'top' : 'end'} of ${group ?? (doc.groups.length > 0 ? 'Ungrouped' : 'the list')}`
       })
-      return said || `Moved ${rest[0]} to ${rest[1]}.`
+      return said || `Moved ${named(moved!)} ${where}.`
     }
     case 'edit': {
-      const said = await change($, doc => {
+      const usage = 'Usage: /todo edit <id>, then change the item in the prompt box and send it'
+      const id = idIn(rest[0])
+      if (id === undefined) return usage
+      // The text after the id, its line breaks kept: the first line is the title, every later one a note.
+      const body = text.slice(rest[0]!.length).replace(/^[ \t]+/, '')
+      if (body.trim() === '') return fillEdit($, id)
+      const [first = '', ...after] = body.split(/\r?\n/)
+      const title = first.trim()
+      if (!title) return 'An item needs a title: the first line after the id.'
+      if (ID.test(` ${title}`)) return 'An item’s id can’t be edited. Leave the ^n off the title.'
+      while (after.length > 0 && after[after.length - 1]!.trim() === '') after.pop()
+      // Indented again, so a nested list or a code fence keeps its shape, and no line reads as an item or a heading.
+      const notes = after.map(line => (line.trim() === '' ? '' : `  ${line.replace(/\s+$/, '')}`))
+      let item: TodoItem | undefined
+      let summary = ''
+      const said = await changeLines($, (doc, lines) => {
         const i = numbered(rest[0], doc)
-        const name = text.slice((rest[0] ?? '').length).trim()
-        if (!name || (typeof i === 'string' && !(Number(rest[0]) >= 1))) return 'Usage: /todo edit <n> <text>'
         if (typeof i === 'string') return i
-        doc.items[i].text = name
+        item = doc.items[i]!
+        const n = doc.lineOf?.get(item)
+        if (n === undefined || !ITEM.test(lines[n]!.replace(/\r$/, ''))) throw new Error(`line of “${item.text}” not found`)
+        const cr = lines[n]!.endsWith('\r') ? '\r' : ''
+        const had = item.notes.filter(note => note.trim() !== '').length
+        const has = notes.filter(note => note !== '').length
+        const sameNotes = allNotes(item, true).join('\n') === after.map(line => line.replace(/\s+$/, '')).join('\n') && had === has
+        const parts = [
+          ...(title !== item.text ? ['title'] : []),
+          ...(sameNotes ? [] : [`${has} ${has === 1 ? 'note' : 'notes'}`]),
+          ...(has < had ? [`${had - has} removed`] : []),
+        ]
+        summary = parts.length > 0 ? parts.join(', ') : 'nothing changed'
+        if (parts.length === 0) return
+        lines.splice(n, item.notes.length + 1, `- [${item.state}] ${title} ^${item.id}${cr}`, ...notes.map(note => note + cr))
+        item = { ...item, text: title }
       })
-      return said || `Renamed ${rest[0]}.`
+      return said || `todo ${item!.id}: ${summary}.`
     }
-    case 'append':
     case 'note': {
-      // Each changes one line, or adds one, and leaves the rest of the file as written.
-      const usage = `Usage: /todo ${verb} <n> <text>`
+      // It adds one line, and leaves the rest of the file as written.
+      const usage = `Usage: /todo note <id> <text>`
       const extra = text.slice((rest[0] ?? '').length).trim()
-      if (!extra || !(Number(rest[0]) >= 1)) return usage
-      let title = ''
-      let at = 0
+      if (!extra || idIn(rest[0]) === undefined) return usage
+      let item: TodoItem | undefined
       let added = ''
       let skipped: string[] = []
       const said = await changeLines($, (doc, lines) => {
         const i = numbered(rest[0], doc)
         if (typeof i === 'string') return i
-        const item = doc.items[i]
+        item = doc.items[i]!
         const n = doc.lineOf?.get(item)
-        if (n === undefined || !ITEM.test(lines[n].replace(/\r$/, ''))) throw new Error(`line of “${item.text}” not found`)
-        at = i
+        if (n === undefined || !ITEM.test(lines[n]!.replace(/\r$/, ''))) throw new Error(`line of “${item.text}” not found`)
         ;({ kept: added, skipped } = newWords(extra, item))
-        if (!added) return `${i + 1}. ${item.text} has ${skipped.join(' ')} already. Nothing was changed.`
-        const cr = lines[n].endsWith('\r') ? '\r' : ''
-        if (verb === 'append') {
-          const line = lines[n].slice(0, lines[n].length - cr.length).replace(/\s+$/, '')
-          lines[n] = `${line} ${added}${cr}`
-          title = ITEM.exec(line)![2] + ` ${added}`
-          return
-        }
+        if (!added) return `${named(item)} has ${skipped.join(' ')} already. Nothing was changed.`
+        const cr = lines[n]!.endsWith('\r') ? '\r' : ''
         // After its last note line, indented as its first one is (two spaces when it has none).
-        title = item.text
         const first = item.notes.find(note => note.trim() !== '')
         const indent = first === undefined ? '  ' : /^\s*/.exec(first)![0]
         lines.splice(n + item.notes.length + 1, 0, `${indent}${added}${cr}`)
       })
       if (said) return said
       const left = skipped.length > 0 ? ` (it had ${skipped.join(' ')} already)` : ''
-      return verb === 'append' ? `Appended to ${at + 1}. ${title}${left}` : `Noted under ${at + 1}. ${title}: ${added}${left}`
+      return `Noted under ${named(item!)}: ${added}${left}`
     }
     case 'rm': {
-      let title = ''
-      let at = 0
+      const target = groupIn(rest[0])
+      // Ungrouped has no heading to remove: its done items go, as `clear @-` does.
+      if (target?.isLoose) return runCommand($, 'clear @-')
+      if (target) {
+        // A group: its done and skipped items go, as Clear Done takes them; the rest move to the end of
+        // Ungrouped, in order; then the heading and its intro.
+        let name = ''
+        let cleared = 0
+        let moved = 0
+        let hadIntro = false
+        const said = await change($, doc => {
+          const found = groupFor(doc, target)
+          if (typeof found === 'string') return found
+          name = found.group!
+          hadIntro = (doc.intros[name] ?? []).some(line => line.trim() !== '')
+          cleared = clearDone(doc, name, 0)
+          for (const item of doc.items) {
+            if (item.group !== name) continue
+            // Its place in the list is after every ungrouped item, so sorting puts it at Ungrouped's end.
+            item.group = undefined
+            moved += 1
+          }
+          doc.groups = doc.groups.filter(g => g !== name)
+          delete doc.intros[name]
+        })
+        if (said) return said
+        const parts = [
+          ...(cleared > 0 ? [`cleared ${cleared} done`] : []),
+          ...(moved > 0 ? [`${moved} ${moved === 1 ? 'item' : 'items'} moved to Ungrouped`] : []),
+          ...(hadIntro ? ['its intro went too'] : []),
+        ]
+        return `Removed group ${name}${parts.length > 0 ? `: ${parts.join('; ')}` : ''}.`
+      }
+      let item: TodoItem | undefined
       const said = await change($, doc => {
         const i = numbered(rest[0], doc)
         if (typeof i === 'string') return i
-        title = doc.items[i].text
-        at = i
+        item = doc.items[i]
         doc.items.splice(i, 1)
       })
-      return said || `Removed ${at + 1}. ${title}`
+      return said || `Removed ${named(item!)}`
+    }
+    case 'renumber': {
+      if (rest[0] !== 'yes') {
+        return 'Renumbering gives the items 1, 2, 3… in file order. Ids in notes and chats (todo 7) will point at different items. Send /todo renumber yes to go ahead.'
+      }
+      const place = await locate($)
+      if (!(await $.fs.exists(place.path))) return 'No list yet.'
+      // The store's copy would hold the counter up: it starts again too.
+      try {
+        await $.store.delete(nextKey(place.path))
+      } catch {
+        return 'Couldn’t reset the id counter. Nothing was changed.'
+      }
+      let count = 0
+      const said = await change($, doc => {
+        count = doc.items.length
+        doc.items.forEach((item, k) => (item.id = k + 1))
+        doc.next = count + 1
+      })
+      return said || `Renumbered ${count} ${count === 1 ? 'item' : 'items'}: the next id is ${count + 1}.`
     }
     case 'clear': {
       let removed = 0
@@ -724,16 +1103,17 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
       const said = await change($, doc => {
         const named = rest.find(word => word.startsWith('@'))
         if (named) {
-          scope = findGroup(doc, named.slice(1))
-          if (!scope) return noGroup(named.slice(1), doc)
+          const found = groupFor(doc, groupIn(named)!)
+          if (typeof found === 'string') return found
+          scope = found.group ?? LOOSE
         }
         const at = rest.indexOf('keep')
         const keep = at >= 0 ? Number(rest[at + 1]) : 0
-        if (!Number.isInteger(keep) || keep < 0) return 'Usage: /todo clear [@group] [keep <n>]'
+        if (!Number.isInteger(keep) || keep < 0) return 'Usage: /todo clear [@group|@-] [keep <n>]'
         removed = clearDone(doc, scope, keep)
-        if (removed === 0) return `Nothing done to clear${scope ? ` in ${scope}` : ''}.`
+        if (removed === 0) return `Nothing done to clear${scope ? ` in ${groupName(scope)}` : ''}.`
       })
-      return said || `Cleared ${removed} done${scope ? ` in ${scope}` : ''}.`
+      return said || `Cleared ${removed} done${scope ? ` in ${groupName(scope)}` : ''}.`
     }
     case 'open': {
       const place = await locate($)
@@ -747,35 +1127,100 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
     }
     case 'path':
       return (await locate($)).path
+    case 'help':
+      return HELP.join('\n')
     default:
       return USAGE
   }
 }
 
-/** An item's first written note line, trimmed of its indent and list mark. */
+/** An item's first written note line, as plain text: its indent and markdown markers taken off. */
 function firstNote(item: TodoItem): string | undefined {
-  const line = item.notes.find(note => note.trim() !== '')
-  return line?.trim().replace(/^[-*]\s+/, '')
+  const line = item.notes.find(note => note.trim() !== '' && !/^\s*(```|~~~)/.test(note))
+  return line === undefined ? undefined : plainLine(line)
 }
 
-/** Every written note line, the indent they share removed, so sub-bullets keep theirs. */
-function allNotes(item: TodoItem): string[] {
-  const lines = item.notes.filter(note => note.trim() !== '')
-  const indent = Math.min(...lines.map(line => line.length - line.trimStart().length))
-  return lines.map(line => line.slice(indent).trimEnd())
+/** One line of markdown as plain text: list, quote, heading and checkbox marks, emphasis, code ticks and link targets off. */
+function plainLine(line: string): string {
+  return line
+    .trim()
+    .replace(/^(>\s*)+/, '')
+    .replace(/^#{1,6}\s+/, '')
+    .replace(/^([-*+]|\d+[.)])\s+/, '')
+    .replace(/^\[[ xX]\]\s+/, '')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/(\*\*|__|~~)(.+?)\1/g, '$2')
+    .replace(/(^|\W)[*_](\S(?:.*?\S)?)[*_](?=\W|$)/g, '$1$2')
+    .replace(/`([^`]*)`/g, '$1')
 }
 
-/** Names an item across moves and renumbering: its group and its text. */
-const noteKey = (item: TodoItem, isCard: boolean) => `${isCard ? 'now' : 'list'}\u0000${item.group ?? ''}\u0000${item.text}`
+/**
+ * The notes as the markdown drawn for them: the shared indent removed; headings drawn as bold lines,
+ * since a heading in a note would outrank the item; a table's divider row escaped, so no table forms;
+ * an image as its link. Lines inside a code fence stay as they are. The file keeps what was written.
+ */
+function notesMarkdown(item: TodoItem): string {
+  const lines = allNotes(item, true)
+  let fence: string | undefined
+  const out: string[] = []
+  for (const [n, line] of lines.entries()) {
+    const opens = /^\s*(```|~~~)/.exec(line)?.[1]
+    if (fence !== undefined) {
+      if (opens === fence) fence = undefined
+      out.push(line)
+      continue
+    }
+    if (opens) {
+      fence = opens
+      out.push(line)
+      continue
+    }
+    const heading = /^\s*#{1,6}\s+(.*?)\s*#*\s*$/.exec(line)
+    if (heading) out.push(heading[1] ? `**${heading[1]}**` : '')
+    else if (/^\s*(=+|-{2,})\s*$/.test(line) && n > 0 && lines[n - 1]!.trim() !== '' && out.length > 0) {
+      // A setext heading: the line above, made bold; the underline goes.
+      const above = out.pop()!
+      out.push(`**${above.trim()}**`)
+    } else if (/^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(line) && line.includes('|')) out.push(line.replace(/\|/g, '\\|'))
+    else out.push(line.replace(/!\[([^\]]*)\]\(([^)]*)\)/g, (_, alt: string, url: string) => `[${alt || 'image'}](${url})`))
+  }
+  return out.join('\n')
+}
+
+/**
+ * Every note line, the indent they share removed, so sub-bullets keep theirs. Blank lines are left out,
+ * unless `withBlanks`: markdown needs them, between paragraphs and in code.
+ */
+function allNotes(item: TodoItem, withBlanks = false): string[] {
+  const lines = withBlanks ? item.notes : item.notes.filter(note => note.trim() !== '')
+  const written = lines.filter(line => line.trim() !== '')
+  const indent = Math.min(...written.map(line => line.length - line.trimStart().length))
+  return lines.map(line => (line.trim() === '' ? '' : line.slice(indent).trimEnd()))
+}
+
+/** Names an item across moves: its id, or its group and its text while it has none. */
+const noteKey = (item: TodoItem, isCard: boolean) =>
+  `${isCard ? 'now' : 'list'}\u0000${item.id ?? `${item.group ?? ''}\u0000${item.text}`}`
+
+/** A row's part of its buttons' keys: its id, or `n` and its place while it has none. */
+const rowKey = (item: TodoItem, i: number) => (item.id !== undefined ? String(item.id) : `n${i}`)
+
+/** The id as drawn before a title, muted: `·` while it has none. */
+const idLabel = (item: TodoItem) => `${item.id ?? '·'} `
 
 type Row = { item: TodoItem; i: number }
-/** The pane's sections: ungrouped items (if any), then each group, items numbered as in the file. */
-function sections(current: TodoView): { title?: string; rows: Row[] }[] {
+/**
+ * The pane's sections: ungrouped items (if any), then each group, items numbered as in the file.
+ * Beside named groups the ungrouped items are a group of their own, titled Ungrouped; alone, they have no title.
+ * `group` is the name a fold or a Clear Done goes by.
+ */
+function sections(current: TodoView): { title?: string; group?: string; rows: Row[] }[] {
   const rows = current.items.map((item, i) => ({ item, i }))
   const loose = rows.filter(row => row.item.group === undefined)
+  const hasGroups = current.groups.length > 0
   return [
-    ...(loose.length > 0 ? [{ rows: loose }] : []),
-    ...current.groups.map(title => ({ title, rows: rows.filter(row => row.item.group === title) })),
+    ...(loose.length > 0 ? [hasGroups ? { title: groupName(LOOSE), group: LOOSE, rows: loose } : { rows: loose }] : []),
+    ...current.groups.map(title => ({ title, group: title, rows: rows.filter(row => row.item.group === title) })),
   ]
 }
 
@@ -813,9 +1258,15 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  // A look at the end of each turn too, for what the watch or the timer missed.
+  // A look at the end of each turn too, for what the watch or the timer missed; then ids for items
+  // added without one. Not before: Claude may be editing the file in the turn.
   on('classic.Stop', async ($, e, next) => {
     await refresh($)
+    try {
+      await fillIds($)
+    } catch {
+      // Tried again at the next turn's end or the next change.
+    }
     return next(e)
   })
 
@@ -836,7 +1287,9 @@ export const register: Register = (on, options) => {
           scope: 'session' as const,
           text: [
             `The user keeps a TODO list for this folder at ${current.path} (markdown, shown in a side pane).`,
-            'States: `- [ ]` to do, `- [*]` current (at most one), `- [/]` half-done, `- [x]` done, `- [-]` skipped (won’t do). Order is priority; `## Name` headings group the items under them; `#tag` in an item tags it; lines indented under an item are its notes.',
+            'States: `- [ ]` to do, `- [*]` current (at most one), `- [/]` half-done, `- [?]` question (needs a review, or has a question or a doubt to settle), `- [x]` done, `- [-]` skipped (won’t do). Order is priority; `## Name` headings group the items under them; `#tag` in an item tags it; lines indented under an item are its notes.',
+            'Add a new item at the end of the ungrouped items above the first `## ` heading (the pane calls them Ungrouped), unless the user names a group or a place; the user files it later.',
+            'Each item ends with its id, ` ^12`, and the line `<!-- todo-pane next-id: N -->` holds the next id. When you add an item, end it with ` ^N` and raise that line to N+1; when you change an item, keep its ` ^n` last on its line. Name items to the user as todo 12, never #12 (that spells a tag).',
             'Read it when the user asks about their tasks or progress. Edit it when the user asks you to add, change, tick or reorder items; keep the format and everything you do not change as it is.',
             'When you work on items from this list, keep it current as you go: mark the item you start `[*]`, tick it `[x]` when it is done (`[/]` if left half-done), and add short notes for what you found, as each step finishes rather than only at the end.',
           ].join('\n'),
@@ -851,7 +1304,7 @@ export const register: Register = (on, options) => {
     if (e.props.isFocused && !wasFocused) $.clock.after(0, () => void refresh($))
     wasFocused = e.props.isFocused === true
     const elements = $.ui.resolve(e)
-    const { Box, Text, Button, Input, Progress } = elements
+    const { Box, Text, Button, Input, Progress, Markdown } = elements
     // The terminal's table lists Svg too, but draws none there.
     const Svg = e.surface !== 'terminal' && 'Svg' in elements ? elements.Svg : undefined
     const isTerminal = e.surface === 'terminal'
@@ -863,7 +1316,8 @@ export const register: Register = (on, options) => {
     const counted = total - current.items.filter(item => item.state === '-').length
     const now = current.items.findIndex(item => item.state === '*')
     // Each press carries the item as drawn, and finds it in the file as it is now.
-    const seenAt = (i: number): Seen | undefined => current.items[i] && { text: current.items[i].text, group: current.items[i].group }
+    const seenAt = (i: number): Seen | undefined =>
+      current.items[i] && { id: current.items[i]!.id, text: current.items[i]!.text, group: current.items[i]!.group }
     const say = async (problem: string) => {
       if (problem) await $.ui.toast(problem)
     }
@@ -878,6 +1332,38 @@ export const register: Register = (on, options) => {
           }),
         )
       }
+    }
+    /**
+     * ✎ Edit: the item into the prompt box, as /todo edit does. One drawn before it had an id gets its
+     * id first, so the box names it by one.
+     */
+    const edit = (i: number) => {
+      const seen = seenAt(i)
+      return async () => {
+        let id = seen?.id
+        if (id === undefined) {
+          let found: number | undefined
+          const said = await changeLines($, doc => {
+            const at = pick(doc, i, seen)
+            if (typeof at === 'string') return at
+            found = doc.items[at]!.id
+          })
+          if (said) return say(said)
+          id = found
+        }
+        if (id === undefined) return
+        const said = await fillEdit($, id)
+        if (!said.startsWith(`todo ${id} is in`)) await say(said)
+      }
+    }
+    const openRow = await read($, toolbarRow)
+    const setToolbar = (key: string | null) => async () => {
+      await update($, toolbarRow, () => key)
+    }
+    /** A toolbar button: its action done, the toolbar closes. */
+    const thenClose = (act: () => Promise<unknown>) => async () => {
+      await update($, toolbarRow, () => null)
+      await act()
     }
     const query = await read($, search)
     const tags = await read($, filter)
@@ -901,7 +1387,7 @@ export const register: Register = (on, options) => {
     const hiding = await read($, hideDone)
     const asking = await read($, clearing)
     const doneIn = (group: string | undefined) =>
-      current.items.filter(item => isClosed(item.state) && (group === undefined || item.group === group)).length
+      current.items.filter(item => isClosed(item.state) && (group === undefined || (item.group ?? LOOSE) === group)).length
     const foldedNow = await read($, collapsed)
     const folded = new Set(foldedNow?.path === current.path ? foldedNow.groups : [])
     const fold = (group: string, isFolded: boolean) => async () => {
@@ -920,6 +1406,7 @@ export const register: Register = (on, options) => {
       const statuses = [
         ...(isFiltering && done > 0 ? [`${done} done`] : []),
         ...(count('/') > 0 ? [`${count('/')} half-done`] : []),
+        ...(count('?') > 0 ? [`${count('?')} ${count('?') === 1 ? 'question' : 'questions'}`] : []),
         ...(count('-') > 0 ? [`${count('-')} skipped`] : []),
         ...(hidden > 0 ? [`${hidden} done hidden`] : []),
       ]
@@ -963,8 +1450,13 @@ export const register: Register = (on, options) => {
       const key = noteKey(item, id === 'now')
       await update($, expanded, keys => (keys.includes(key) ? keys.filter(k => k !== key) : [...keys, key]))
     }
-    // Toggle all: the list's descriptions only; the NOW card keeps its own.
-    const allKeys = current.items.filter(item => firstNote(item) !== undefined).map(item => noteKey(item, false))
+    // Toggle all: the list's descriptions only; the NOW card keeps its own. One drawing holds
+    // 100,000 characters, so Expand All opens descriptions in order until they come to EXPAND_CAP.
+    const withNotes = current.items.filter(item => firstNote(item) !== undefined)
+    let room = EXPAND_CAP
+    const allKeys = withNotes
+      .filter(item => (room -= item.notes.join('\n').length) >= 0)
+      .map(item => noteKey(item, false))
     const isAllOpen = allKeys.length > 0 && allKeys.every(key => open.has(key))
     const toggleAll = async () => {
       await update($, expanded, keys =>
@@ -995,6 +1487,21 @@ export const register: Register = (on, options) => {
      * ⌕ Search, a toggle. Selected while the field shows: full strength, not dimmed, and on the desktop
      * (which draws the label itself, uncoloured) a thin border, as a tag's, in the text colour.
      */
+    const showsHelp = await read($, isHelpOpen)
+    /** ⓘ Help, a toggle drawn as ⌕ Search is: selected while its section shows. */
+    const helpToggle = () => {
+      const button = (
+        <Button key="todo-help" plain dimColor={!showsHelp} onPress={async () => void (await update($, isHelpOpen, was => !was))}>
+          <Text bold={isTerminal && showsHelp}>ⓘ Help</Text>
+        </Button>
+      )
+      if (isTerminal || !showsHelp) return button
+      return (
+        <Box key="todo-help-chip" borderStyle="single" paddingX={0} paddingY={0} flexShrink={0}>
+          {button}
+        </Box>
+      )
+    }
     const searchToggle = () => {
       const button = (
         <Button
@@ -1051,11 +1558,7 @@ export const register: Register = (on, options) => {
           {/* minWidth 0, so a one-line description is cut at the pane's edge, with its ellipsis. */}
           <Box flexShrink={1} minWidth={0} flexDirection="column">
             {isShown ? (
-              allNotes(item).map((line, n) => (
-                <Text key={`todo-note-${id}-${n}`} size="caption" dimColor wrap="wrap">
-                  {line}
-                </Text>
-              ))
+              <Markdown key={`todo-note-${id}`} text={notesMarkdown(item)} dimColor />
             ) : (
               <Text size="caption" dimColor wrap="truncate-end">
                 {first}
@@ -1095,6 +1598,10 @@ export const register: Register = (on, options) => {
         <Progress label="Progress" value={done} max={counted} valueText={`${done} of ${counted} done`} color="success" />
       ))
 
+    // With nothing current, why: the first item waiting on a question, or how many are.
+    const questions = current.items.flatMap((item, i) => (item.state === '?' ? [i] : []))
+    const questionNote =
+      questions.length === 0 ? '' : questions.length === 1 ? ` · todo ${current.items[questions[0]!]!.id ?? '·'} has a question` : ` · ${questions.length} questions`
     // The desktop app's minimized pane: a glance, no controls (clicks may not reach it).
     if (e.props.placement === 'widget') {
       const nowItem = current.items[now]
@@ -1104,10 +1611,10 @@ export const register: Register = (on, options) => {
           {current.error && <Text color="error">{current.error}</Text>}
           {nowItem ? (
             <Text weight="semibold">
-              {mark('*')} <Text dimColor tabular>{`${now + 1}. `}</Text>{nowItem.text}
+              {mark('*')} <Text dimColor tabular>{idLabel(nowItem)}</Text>{nowItem.text}
             </Text>
           ) : (
-            <Text dimColor>Nothing in progress</Text>
+            <Text dimColor>{`Nothing in progress${questionNote}`}</Text>
           )}
           {upNext && (
             <Text size="caption" dimColor wrap="truncate-end">
@@ -1142,6 +1649,7 @@ export const register: Register = (on, options) => {
             <Box flexDirection="row" gap="sm" flexShrink={0}>
               {/* Opens the search field just below, and stays selected while it shows; a press again closes it. */}
               {total > 0 && searchToggle()}
+              {helpToggle()}
               <Button key="todo-open" plain dimColor onPress={async () => void (await runCommand($, 'open'))}>
                 ↗ Open File
               </Button>
@@ -1149,6 +1657,16 @@ export const register: Register = (on, options) => {
           )}
         </Box>
         {current.error && <Text color="error">{current.error}</Text>}
+        {/* Help, under the header's ⓘ Help: the same text /todo help prints. */}
+        {showsHelp && (
+          <Box key="todo-help-block" flexDirection="column" borderStyle="round" borderDimColor paddingX={1}>
+            {HELP.join('\n').split('\n').map((line, n) => (
+              <Text key={`todo-help-${n}`} size="caption" dimColor={line !== '' && !/^(States|Commands)/.test(line)} wrap="wrap">
+                {line === '' ? ' ' : line}
+              </Text>
+            ))}
+          </Box>
+        )}
         {/* Search and the tag filter: one block, under the header's ⌕ Search. */}
         {total > 0 && showsSearch && (
           // A blank line after it in the terminal sets it apart from the NOW card or the progress bar.
@@ -1220,7 +1738,7 @@ export const register: Register = (on, options) => {
             <Box flexDirection="row" alignItems="flex-start">
               <Box flexShrink={1}>
                 <Text weight="semibold">
-                  <Text dimColor tabular>{`${now + 1}. `}</Text>
+                  <Text dimColor tabular>{idLabel(nowItem)}</Text>
                   {nowItem.text}
                 </Text>
               </Box>
@@ -1228,6 +1746,10 @@ export const register: Register = (on, options) => {
             {description(nowItem, 'now')}
             {tagLine(nowItem, 'now')}
           </Box>
+        )}
+
+        {!nowItem && questions.length > 0 && (
+          <Text key="todo-now-none" size="caption" dimColor>{`Nothing current${questionNote}`}</Text>
         )}
 
         {/* How far along, and what to do with the list as a whole. */}
@@ -1266,7 +1788,7 @@ export const register: Register = (on, options) => {
             {asking && !sorting && doneIn(asking.group) > 0 && (
               <Box flexDirection="column" borderStyle="round" paddingX={1} gap="xs">
                 <Text size="caption">
-                  {`Clear ${doneIn(asking.group)} done${asking.group ? ` in ${asking.group}` : ''}? This can’t be undone.`}
+                  {`Clear ${doneIn(asking.group)} done${asking.group ? ` in ${groupName(asking.group)}` : ''}? This can’t be undone.`}
                 </Text>
                 <Box flexDirection="row" gap="sm" flexWrap="wrap">
                   <Button key="todo-clear-all" plain onPress={clear(asking, 0)}>
@@ -1303,22 +1825,23 @@ export const register: Register = (on, options) => {
         )}
 
         {sections(current).map((section, at) => {
-          // A hover scope is 1 to 64 characters, so it names the group by its place, not its name:
-          // a long heading would otherwise make the desktop refuse the whole pane.
-          const place = section.title === undefined ? 'loose' : String(current.groups.indexOf(section.title))
-          const headScope = `todo-head-${place}`
+          // Names the group by its place, not its name, so a long heading makes no long key.
+          const place = section.group === undefined || section.group === LOOSE ? 'loose' : String(current.groups.indexOf(section.group))
+          // Hover reveals hang on keyed Boxes, never on a hover scope: the desktop app draws a reveal under a
+          // hovered keyed Box, but none by scope (checked live, Claude.app 18.57950).
+          const headKey = `todo-head-${place}`
           const shown = section.rows.filter(row => shows(row.item))
           // Above the first heading there is no title to say "No match here" under.
           if (isFiltering && section.title === undefined && shown.length === 0) return undefined
           const visible = shown.filter(row => !(hiding && !sorting && isClosed(row.item.state)))
           const hidden = shown.length - visible.length
           // Search and sorting open every group while on: a match or a move is never out of sight.
-          const canFold = section.title !== undefined && !isFiltering && !sorting
-          const isFolded = canFold && folded.has(section.title!)
+          const canFold = section.group !== undefined && !isFiltering && !sorting
+          const isFolded = canFold && folded.has(section.group!)
           return (
             // A line above each group in the terminal. On the desktop the pane's own gap spaces its parts,
             // so the first group takes nothing more and each later one a step, to part it from the one above.
-            <Box key={`todo-group-${section.title ?? ''}`} flexDirection="column" marginTop={isTerminal ? 1 : at > 0 ? 'sm' : 0}>
+            <Box key={`todo-group-${section.group === LOOSE ? 'ungrouped' : section.title ?? ''}`} flexDirection="column" marginTop={isTerminal ? 1 : at > 0 ? 'sm' : 0}>
               {section.title !== undefined && (
                 // A little air under the subtitle where the surface has sub-line spacing.
                 <Box
@@ -1326,14 +1849,14 @@ export const register: Register = (on, options) => {
                   justifyContent="space-between"
                   alignItems="flex-start"
                   marginBottom={isFolded || isTerminal ? 0 : 'xs'}
-                  hover={canHover ? { scope: headScope } : undefined}
+                  key={headKey}
                 >
                   <Box flexDirection="row" alignItems="flex-start" flexShrink={1} minWidth={0}>
                     {/* The triangle alone is the button: beside a wrapped title it keeps its place.
                         Pulled back on the desktop, so it lines up with the boxes below. */}
                     <Box flexShrink={0} marginLeft={isTerminal ? 0 : DESKTOP_BUTTON_INSET}>
                       {canFold ? (
-                        <Button key={`todo-fold-${place}`} plain dimColor onPress={fold(section.title!, !isFolded)}>
+                        <Button key={`todo-fold-${place}`} plain dimColor onPress={fold(section.group!, !isFolded)}>
                           {/* A space after: the gap from the title, and more to press in the terminal. */}
                           <Text>{`${triangle(!isFolded)} `}</Text>
                         </Button>
@@ -1352,9 +1875,9 @@ export const register: Register = (on, options) => {
                       </Text>
                     </Box>
                   </Box>
-                  {canHover && !sorting && !isFiltering && doneIn(section.title) > 0 && (
-                    <Box flexShrink={0} display="none" hover={{ scope: headScope, display: 'flex' }}>
-                      <Button key={`todo-clear-group-${section.title}`} plain onPress={ask({ group: section.title })}>
+                  {canHover && !sorting && !isFiltering && doneIn(section.group) > 0 && (
+                    <Box flexShrink={0} display="none" hover={{ display: 'flex' }}>
+                      <Button key={section.group === LOOSE ? 'todo-clear-ungrouped' : `todo-clear-group-${section.title}`} plain onPress={ask({ group: section.group })}>
                         <Text size="caption" color="claude">✕ Clear Done</Text>
                       </Button>
                     </Box>
@@ -1368,6 +1891,7 @@ export const register: Register = (on, options) => {
               )}
               {!isFolded &&
                 visible.map(({ item, i }, n) => {
+                const key = rowKey(item, i)
                 const isDone = isClosed(item.state)
                 const isSkipped = item.state === '-'
                 // The current item is shown in the NOW card; here it only keeps its place.
@@ -1376,15 +1900,14 @@ export const register: Register = (on, options) => {
                   // Two columns: the box, then the text, whose wrapped lines stay clear of it. On the desktop a
                   // small gap above each row but the first keeps one row's tags off the next one's title.
                   <Box
-                    key={`todo-row-${i}`}
+                    key={`todo-row-${key}`}
                     flexDirection="row"
                     alignItems="flex-start"
                     marginTop={!isTerminal && n > 0 ? 'xs' : 0}
-                    hover={canHover ? { scope: `todo-row-${i}` } : undefined}
                   >
                     {/* The box's button pulled back by the desktop's inset, in line with the text above. */}
                     <Box width={3} flexShrink={0} marginLeft={isTerminal ? 0 : DESKTOP_BUTTON_INSET}>
-                      <Button key={`todo-${i}`} plain dimColor={isDone} onPress={set(i, state => TICK[state])}>
+                      <Button key={`todo-${key}`} plain dimColor={isDone} onPress={set(i, state => TICK[state])}>
                         {GLYPH[item.state]}
                       </Button>
                     </Box>
@@ -1393,10 +1916,10 @@ export const register: Register = (on, options) => {
                     <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="column">
                       {/* The current item stays at full strength; only done items fade. */}
                       {/* On the desktop the smaller "in progress" sits on the title's last line, not its top. */}
-                      <Box key={`todo-title-${i}`} flexDirection="row" alignItems={isTerminal ? 'flex-start' : 'flex-end'}>
+                      <Box key={`todo-title-${key}`} flexDirection="row" alignItems={isTerminal ? 'flex-start' : 'flex-end'}>
                         <Box flexShrink={1}>
                           <Text dimColor={isDone} weight={isNow ? 'semibold' : undefined}>
-                            <Text dimColor tabular>{`${i + 1}. `}</Text>
+                            <Text dimColor tabular>{idLabel(item)}</Text>
                             {isSkipped ? <Text strikethrough>{item.text}</Text> : item.text}
                           </Text>
                         </Box>
@@ -1406,30 +1929,63 @@ export const register: Register = (on, options) => {
                           </Box>
                         )}
                       </Box>
-                      {description(item, String(i))}
-                      {tagLine(item, String(i))}
+                      {!sorting && canHover && openRow === key && (
+                        // A card under the title, a light border round it: every state, the item's own dimmed, then
+                        // ✎ Edit; ✕ at its right edge, where ⋯ stood, as ⋯ hides while it is open.
+                        <Box
+                          key={`todo-bar-${key}`}
+                          flexDirection="row"
+                          justifyContent="space-between"
+                          alignItems="center"
+                          gap="sm"
+                          borderStyle="single"
+                          borderDimColor
+                          paddingX="sm"
+                          paddingY="xs"
+                          marginTop="xs"
+                          marginBottom="xs"
+                        >
+                          <Box flexDirection="row" flexWrap="wrap" gap="sm" alignItems="center" flexShrink={1} minWidth={0}>
+                            {TOOLBAR_STATES.map(({ state, word, label }) =>
+                              // The item's own state is there, dimmed, but no button: nothing to change to.
+                              item.state === state ? (
+                                <Text size="caption" dimColor>{`${GLYPH[state]} ${label}`}</Text>
+                              ) : (
+                                <Button key={`todo-bar-${key}-${word}`} plain onPress={thenClose(set(i, () => state))}>
+                                  <Text size="caption">{`${GLYPH[state]} ${label}`}</Text>
+                                </Button>
+                              ),
+                            )}
+                            <Text size="caption" dimColor>·</Text>
+                            <Button key={`todo-edit-${key}`} plain onPress={thenClose(edit(i))}>
+                              <Text size="caption">✎ Edit</Text>
+                            </Button>
+                          </Box>
+                          <Box flexShrink={0}>
+                            <Button key={`todo-bar-close-${key}`} label="Close" plain dimColor onPress={setToolbar(null)}>
+                              <Text>✕</Text>
+                            </Button>
+                          </Box>
+                        </Box>
+                      )}
+                      {description(item, key)}
+                      {tagLine(item, key)}
                     </Box>
                     {sorting && (
                       <Box flexDirection="row" gap="xs" flexShrink={0}>
-                        <Button key={`todo-up-${i}`} plain dimColor={i === 0} onPress={move(i, -1)}>
+                        <Button key={`todo-up-${key}`} plain dimColor={i === 0} onPress={move(i, -1)}>
                           ▲
                         </Button>
-                        <Button key={`todo-down-${i}`} plain dimColor={i === total - 1} onPress={move(i, 1)}>
+                        <Button key={`todo-down-${key}`} plain dimColor={i === total - 1} onPress={move(i, 1)}>
                           ▼
                         </Button>
                       </Box>
                     )}
-                    {!sorting && canHover && !isDone && !isNow && (
-                      <Box flexShrink={0} flexDirection="row" display="none" hover={{ scope: `todo-row-${i}`, display: 'flex' }}>
-                        <Button key={`todo-skip-${i}`} plain onPress={set(i, () => '-')}>
-                          <Text size="caption" dimColor>
-                            {'⏭ Skip  '}
-                          </Text>
-                        </Button>
-                        <Button key={`todo-start-${i}`} plain onPress={set(i, () => '*')}>
-                          <Text size="caption" color="claude">
-                            ▶ Start
-                          </Text>
+                    {!sorting && canHover && openRow !== key && (
+                      // ⋯ on hover opens the row's toolbar; gone while it is open, its ✕ in the same place.
+                      <Box flexShrink={0} height={1} display="none" hover={{ display: 'flex' }}>
+                        <Button key={`todo-more-${key}`} label="More" plain dimColor onPress={setToolbar(key)}>
+                          <Text>⋯</Text>
                         </Button>
                       </Box>
                     )}
@@ -1456,7 +2012,7 @@ export const register: Register = (on, options) => {
                 const said = await runCommand($, `add ${text}`)
                 if (!said.startsWith('Added')) return void $.ui.toast(said)
                 // The new item shows: a search or filter it wouldn't pass is cleared.
-                const body = text.startsWith('@') ? text.slice(text.split(/\s+/)[0].length).trim() : text
+                const body = /^(@|[<>]\^?\d)/.test(text) ? text.slice(text.split(/\s+/)[0].length).trim() : text
                 if (isFiltering && !matches({ state: ' ', text: body, notes: [] }, query, tags)) await closeSearch()
               }}
             />
@@ -1466,8 +2022,8 @@ export const register: Register = (on, options) => {
           {sorting
             ? '▲ ▼ move a task; at a group’s edge it moves into the next group'
             : canHover
-            ? 'Click a box to tick it · hover a row to start it · /todo help'
-            : 'Click a box to tick it · /todo start <n> · /todo help'}
+            ? 'Click a box to tick it · ⋯ on a row for more · ⓘ Help'
+            : '/todo x 12 · ? / * - o · ⓘ Help'}
         </Text>
       </Box>
     )
