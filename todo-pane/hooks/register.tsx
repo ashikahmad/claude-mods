@@ -124,6 +124,11 @@ const HAIRLINE =
 const MENU_BORDER = 'subtle'
 /** How far the desktop's note line is lowered beside ▷ and its tags, in lines: about four pixels. */
 const NOTE_LINE_NUDGE = 0.24
+/**
+ * The desktop's hover tint for a ⋯ menu entry and a list row: grey at low alpha, so it reads on light and
+ * dark alike, and ties a row's trailing ▶ ⋯ (or an entry's hint) to its text across a wide pane.
+ */
+const HOVER_TINT = 'rgba(128,128,128,0.14)'
 /** How many tags the search block offers to filter by. */
 const MAX_TAG_CHIPS = 16
 
@@ -1692,7 +1697,14 @@ export const register: Register = (on, options) => {
     const offered = [...tags, ...allTags.filter(tag => !tags.includes(tag))].slice(0, MAX_TAG_CHIPS)
     /** A ⋯ menu row: the entry, then a dim hint or mark at its trailing edge. */
     const menuRow = (key: string, label: string, onPress: () => Promise<unknown>, hint?: string, hintColor?: 'success') => (
-      <Box key={`${key}-row`} flexDirection="row" justifyContent="space-between" alignItems="center" gap="sm">
+      <Box
+        key={`${key}-row`}
+        flexDirection="row"
+        justifyContent="space-between"
+        alignItems="center"
+        gap="sm"
+        {...(canHover ? { hover: { backgroundColor: HOVER_TINT } } : {})}
+      >
         <Button key={key} plain onPress={fromMenu(onPress)}>
           {label}
         </Button>
@@ -1742,6 +1754,10 @@ export const register: Register = (on, options) => {
             {allKeys.length > 0 && menuRow('todo-expand', isAllOpen ? 'Collapse notes' : 'Expand notes', toggleAll)}
             {closed > 0 && menuRow('todo-hide', 'Hide done', async () => void (await update($, hideDone, was => !was)), hiding ? '✓' : undefined, hiding ? 'success' : undefined)}
             {closed > 0 && menuRow('todo-clear', 'Clear done…', ask({}), String(closed))}
+            {/* What acts on the list, then what is about the file and the pane. */}
+            <Box key="todo-menu-sep" marginTop={isTerminal ? 0 : 'xs'} marginBottom={isTerminal ? 0 : 'xs'}>
+              {rule('todo-menu-rule')}
+            </Box>
             {menuRow('todo-open', 'Open file', async () => void (await runCommand($, 'open')), '↗')}
             {menuRow('todo-help', 'Help & shortcuts', async () => void (await update($, isHelpOpen, was => !was)), showsHelp ? '✓' : undefined, showsHelp ? 'success' : undefined)}
           </Box>
@@ -2000,7 +2016,13 @@ export const register: Register = (on, options) => {
                 const isBarOpen = !sorting && openRow === key
                 return (
                   // Two columns, then the trailing controls: the glyph, then the text, whose wrapped lines stay clear of it.
-                  <Box key={`todo-row-${key}`} flexDirection="column" marginTop={!isTerminal && n > 0 ? 'xs' : 0}>
+                  // On the desktop the row tints under the pointer, tying ▶ ⋯ at its end to its title on a wide pane.
+                  <Box
+                    key={`todo-row-${key}`}
+                    flexDirection="column"
+                    marginTop={!isTerminal && n > 0 ? 'xs' : 0}
+                    {...(canHover ? { hover: { backgroundColor: HOVER_TINT } } : {})}
+                  >
                     <Box flexDirection="row" alignItems="flex-start">
                       {/* The glyph's button pulled back by the desktop's inset, in line with the text above. */}
                       {/* Two cells in the terminal; three on the desktop, whose native button pads its label and clips it in less. */}

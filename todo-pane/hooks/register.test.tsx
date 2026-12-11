@@ -420,6 +420,20 @@ test('terminal: ⋯ stays on every row, Start is in its strip, and no ▶ of its
   await ui.unmount()
 })
 
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface}: the ⋯ menu has a rule above Open file`, async ($, on) => {
+    fakeHost(on, new Map([[PATH, '- [ ] One\n- [x] Two\n']]))
+    await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await ui.press({ key: 'todo-menu' })
+    const menu = JSON.stringify(await ui.find({ key: 'todo-menu-block' }))
+    expect(menu.indexOf('"todo-menu-sep"')).toBeGreaterThan(menu.indexOf('"todo-clear"'))
+    expect(menu.indexOf('"todo-menu-sep"')).toBeLessThan(menu.indexOf('"todo-open"'))
+    // The tint on hover is the surface's to draw: a test's tree carries no hover props, reveals' included.
+    await ui.unmount()
+  })
+}
+
 test('vscode: like the terminal, ⋯ stays on every row, with no hover reveal', async ($, on) => {
   const files = new Map([[PATH, '- [ ] One\n']])
   fakeHost(on, files)
