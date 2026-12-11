@@ -136,7 +136,7 @@ const MAX_TAG_CHIPS = 16
  * Each state's glyph: text, one cell wide, so it lines up on every surface and reads on light and dark. The
  * terminal colours a glyph (GLYPH_COLOR); a desktop button draws its label uncoloured.
  */
-const GLYPH: Record<TodoState, string> = { ' ': '○', '*': '▶', '/': '◐', '?': '?', x: '✓', '-': '⊘' }
+const GLYPH: Record<TodoState, string> = { ' ': '○', '*': '▶', '/': '◐', '?': '?', x: '✓', '-': '⊖' }
 /** The colour a glyph is drawn in where the surface colours a button's text: only where colour means something. */
 const GLYPH_COLOR: Record<TodoState, 'claude' | 'warning' | 'success' | undefined> = { ' ': undefined, '*': 'claude', '/': undefined, '?': 'warning', x: 'success', '-': undefined }
 /** Each state's name, as toasts and help say it. */
@@ -1438,7 +1438,14 @@ export const register: Register = (on, options) => {
       await update($, filter, () => [])
       await update($, isSearchOpen, () => false)
     }
+    /** Clear all: the field emptied and every tag dropped; the panel stays open. */
+    const clearSearch = async () => {
+      searchCleared += 1
+      await update($, search, () => '')
+      await update($, filter, () => [])
+    }
     const shows = (item: TodoItem) => !isFiltering || matches(item, query, tags)
+    const matching = current.items.filter(shows).length
     // Moving in a partial view is ambiguous: no sorting while filtered.
     const sorting = (await read($, isSorting)) && total > 1 && !isFiltering
     const toggleSort = async () => {
@@ -1580,16 +1587,18 @@ export const register: Register = (on, options) => {
             {terminalText}
           </Button>
         )
-      const button = (
-        <Button key={key} label={label} plain dimColor={!isOn} hotkey={hotkey} onPress={onPress}>
-          <Text bold={isTerminal && isOn}>{glyph}</Text>
-        </Button>
-      )
-      if (!isOn) return button
+      // The desktop: a plain glyph at rest; while what it opens shows, its filled primary button, plain to see
+      // as on (a thin outline was not).
+      if (isOn)
+        return (
+          <Button key={key} label={label} variant="primary" hotkey={hotkey} onPress={onPress}>
+            {glyph}
+          </Button>
+        )
       return (
-        <Box key={`${key}-chip`} borderStyle="single" paddingX={0} paddingY={0} flexShrink={0}>
-          {button}
-        </Box>
+        <Button key={key} label={label} plain dimColor hotkey={hotkey} onPress={onPress}>
+          {glyph}
+        </Button>
       )
     }
     /** Outlined triangles: light enough at body size, and they sit centred on the line. */
@@ -1882,10 +1891,26 @@ export const register: Register = (on, options) => {
           </Box>
         )}
 
-        {/* Search and the tag filter: one block, under the header's ⌕. */}
+        {/* Search and the tag filter: a panel under the header's ⌕, in the menu's border, with ✕ to close it as
+            Help has. While anything narrows the list, how many match and Clear all, which keeps it open. */}
         {total > 0 && showsSearch && (
-          <Box key="todo-search-block" flexDirection="column" gap="xs">
-            {/* The terminal draws an empty field as dim text alone; a border shows it is one, ✕ inside it. */}
+          <Box
+            key="todo-search-block"
+            flexDirection="column"
+            gap={isTerminal ? 0 : 'xs'}
+            borderStyle="round"
+            borderDimColor={isTerminal}
+            borderColor={isTerminal ? undefined : MENU_BORDER}
+            paddingX={1}
+          >
+            <Box flexDirection="row" justifyContent="space-between" alignItems="center">
+              <Text weight="semibold" bold>Search & filter</Text>
+              <Button key="todo-search-close" label="Close search" plain dimColor onPress={closeSearch}>
+                {/* In the terminal the space before is part of the button, two cells to press. */}
+                {isTerminal ? ' ✕' : '✕'}
+              </Button>
+            </Box>
+            {/* The terminal draws an empty field as dim text alone; a border shows it is one. */}
             <Box
               key="todo-search-row"
               flexDirection="row"
@@ -1903,23 +1928,6 @@ export const register: Register = (on, options) => {
                   onSubmit={async (value: string) => void (await update($, search, () => value))}
                 />
               </Box>
-              {/* ✕ clears the text; the field stays open. */}
-              {query !== '' && (
-                <Box flexShrink={0}>
-                  <Button
-                    key="todo-search-clear"
-                    label="Clear search"
-                    plain
-                    dimColor
-                    onPress={async () => {
-                      searchCleared += 1
-                      await update($, search, () => '')
-                    }}
-                  >
-                    ✕
-                  </Button>
-                </Box>
-              )}
             </Box>
             {offered.length > 0 && (
               // Two cells between tags in the terminal, so each ✕ sits with its own tag; no blank line between wrapped rows.
@@ -1933,6 +1941,20 @@ export const register: Register = (on, options) => {
               >
                 <Text size="caption" dimColor>Filter:</Text>
                 {offered.map(tag => tagButton(tag, tags.includes(tag) ? `todo-filter-${tag}` : `todo-offer-${tag}`, tags.includes(tag), true))}
+              </Box>
+            )}
+            {isFiltering && (
+              <Box
+                key="todo-search-result"
+                flexDirection="row"
+                justifyContent="space-between"
+                alignItems="center"
+                marginTop={isTerminal ? 1 : 'xs'}
+              >
+                <Text size="caption" dimColor>{`${matching} of ${total} ${total === 1 ? 'task matches' : 'tasks match'}`}</Text>
+                <Button key="todo-search-clear-all" label="Clear the search and the tags" plain onPress={clearSearch}>
+                  <Text size="caption" color={isTerminal ? 'claude' : undefined} bold={isTerminal}>Clear all</Text>
+                </Button>
               </Box>
             )}
           </Box>

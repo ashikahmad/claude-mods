@@ -374,7 +374,7 @@ test('desktop: ⋯ opens a row toolbar that makes an item current, the NOW card 
   await ui.press({ key: 'todo-more-1' })
   // Every state but the item's own, then ✎ Edit.
   const bar = ((await ui.findAll({ type: 'Button' })) as any[]).filter(b => String(b.key).startsWith('todo-bar-1-') || b.key === 'todo-edit-1')
-  expect(bar.map(b => b.text)).toEqual(['▶ Start', '◐ Half', '? Ask', '✓ Done', '⊘ Skip', '✎ Edit'])
+  expect(bar.map(b => b.text)).toEqual(['▶ Start', '◐ Half', '? Ask', '✓ Done', '⊖ Skip', '✎ Edit'])
   expect(await ui.find({ key: 'todo-bar-1-reset' })).toBeFalsy()
   // A state closes the strip.
   await ui.press({ key: 'todo-bar-1-start' })
@@ -798,11 +798,13 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await ui.find({ key: 'todo-search-0' })).toBeTruthy()
     // In the terminal the field sits in a dim rounded border; the desktop draws a field of its own.
     expect(((await ui.find({ key: 'todo-search-row' })) as any)?.props.borderStyle).toBe(surface === 'terminal' ? 'round' : undefined)
-    // ⌕ Search stays, selected: not dimmed and outlined on the desktop, the accent `[ 🔎 ]` in the terminal.
+    // ⌕ Search stays, selected: the primary button, filled on the desktop, the accent `[ 🔎 ]` in the terminal.
     const selected = (await ui.find({ key: 'todo-search-open' })) as any
-    if (surface === 'terminal') expect(selected?.props.variant).toBe('primary')
-    else expect(selected?.props.dimColor).toBe(false)
-    expect(!!(await ui.find({ key: 'todo-search-open-chip' }))).toBe(surface === 'desktop')
+    expect(selected?.props.variant).toBe('primary')
+    expect(selected?.props.plain).toBeUndefined()
+    // A panel: the menu's border, a title with ✕.
+    expect(((await ui.find({ key: 'todo-search-block' })) as any)?.props.borderColor).toBe(surface === 'desktop' ? 'subtle' : undefined)
+    expect(await ui.find({ key: 'todo-search-close' })).toBeTruthy()
     expect((await ui.find({ type: 'Text', text: /Write docs/ }))?.text).toBe('Write docs ^2')
     expect(await ui.find({ type: 'Text', text: /Polish/ })).toBeFalsy()
     expect(await ui.find({ type: 'Text', text: /^Filter:$/ })).toBeTruthy()
@@ -841,20 +843,24 @@ for (const surface of ['terminal', 'desktop'] as const) {
     if (surface === 'terminal') expect(closed?.props.variant).toBeUndefined()
     else expect(closed?.props.dimColor).toBe(true)
     await ui.press({ key: 'todo-search-open' })
-    expect(await ui.find({ key: 'todo-search-clear' })).toBeFalsy() // ✕ only while there is text
+    expect(await ui.find({ key: 'todo-search-clear-all' })).toBeFalsy() // only while something narrows the list
     await ui.input({ key: 'todo-search-0', text: 'POLISH', kind: 'change' })
     expect((await ui.find({ type: 'Text', text: /Polish/ }))?.text).toBe('Polish ^3')
     expect(await ui.find({ type: 'Text', text: /Fix login/ })).toBeFalsy()
     await ui.input({ key: 'todo-search-0', text: 'setup', kind: 'change' })
     expect((await ui.find({ type: 'Text', text: /Write docs/ }))?.text).toBe('Write docs ^2')
-    // ✕ clears the text; the field stays open.
-    await ui.press({ key: 'todo-search-clear' })
+    // How many match, and Clear all: it empties the field and drops every tag; the panel stays open.
+    await ui.press({ key: 'todo-tag-2-ios' })
+    expect(await ui.find({ type: 'Text', text: /^1 of \d+ tasks match$/ })).toBeTruthy()
+    await ui.press({ key: 'todo-search-clear-all' })
     expect(await ui.find({ key: 'todo-search-1' })).toBeTruthy()
-    expect(await ui.find({ key: 'todo-search-clear' })).toBeFalsy()
-    // ⌕ Search pressed again closes the field, and ends the search and the filter with it.
+    expect(await ui.find({ key: 'todo-filter-ios' })).toBeFalsy()
+    expect(await ui.find({ key: 'todo-search-clear-all' })).toBeFalsy()
+    expect(await ui.find({ type: 'Text', text: /Fix login/ })).toBeTruthy()
+    // ✕ closes the panel, and ends the search and the filter with it.
     await ui.input({ key: 'todo-search-1', text: 'docs', kind: 'change' })
     await ui.press({ key: 'todo-tag-2-ios' })
-    await ui.press({ key: 'todo-search-open' })
+    await ui.press({ key: 'todo-search-close' })
     expect(await ui.find({ key: 'todo-search-2' })).toBeFalsy()
     expect(await ui.find({ type: 'Text', text: /^Filter:$/ })).toBeFalsy()
     expect(await ui.find({ type: 'Text', text: /Fix login/ })).toBeTruthy()

@@ -61,21 +61,22 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
 - **⌕** (or `/` while the pane has the keyboard) opens a search field under the header. It matches titles and
   notes (tags included), in any case. Under the field, **Filter:** offers the list's tags; pressing one, there
   or on a row, filters the list by it, and more tags narrow it further. The others are grey; an active tag
-  ends in ✕ (blue and bold in the terminal, outlined in blue in the desktop app): tap it to remove it. ✕ beside the field clears the typed text.
-  While the field shows, ⌕ stays selected; pressing it again closes the field and ends the search and the
-  filter with it. Each group's count says how many of its items match (`3 of 8`), or `No match`. Typing an
+  ends in ✕ (blue and bold in the terminal, outlined in blue in the desktop app): tap it to remove it. While anything narrows the list, a line
+  says how many tasks match, with **Clear all**: it empties the field and drops every tag, and the panel stays
+  open. The panel has a title row with ✕; ✕, or ⌕ pressed again, closes it and ends the search and the filter.
+  While it shows, ⌕ is drawn as selected (filled in the desktop app, the accent in the terminal). Each group's count says how many of its items match (`3 of 8`), or `No match`. Typing an
   id, as `12` or `^12`, finds that item too. Ids stay as they are, so `/todo done 7` means the same item
   filtered or not. Reordering is off while searching or filtering, and the NOW card always shows. Adding an
   item the search or filter would hide clears them, so the new item shows.
-- Each state has a one-cell glyph: ○ to do, ▶ current, ◐ half-done, ? question, ✓ done, ⊘ skipped. Click an
+- Each state has a one-cell glyph: ○ to do, ▶ current, ◐ half-done, ? question, ✓ done, ⊖ skipped. Click an
   item's glyph to tick it done (or back to to do). **⋯** at a row's end opens a strip under it with every
-  state but the item's own (▶ Start, ◐ Half, ? Ask, ✓ Done, ⊘ Skip, ○ Reset) and ✎ Edit; ⋯ again closes it,
+  state but the item's own (▶ Start, ◐ Half, ? Ask, ✓ Done, ⊖ Skip, ○ Reset) and ✎ Edit; ⋯ again closes it,
   and a state or ✎ Edit does too. One row's at a time. In the desktop app ▶ and ⋯ show when the row is
   hovered, ▶ making it current in one click; in the terminal, VS Code and the mobile app (no hover there) ⋯
   stays on every row, and Start is in its strip. The `/todo` commands set states too: a state's character
   works as its command (`/todo x 12`, `/todo ? 12`, `/todo * 12`, `/todo / 12`, `/todo - 12`, `/todo o 12`
   for to do), on several items at once (`/todo x 3 7 9`).
-- Skipped (`[-]`) shows ⊘ with its title crossed out, and leaves the progress count. A question (`[?]`) is marked
+- Skipped (`[-]`) shows ⊖ with its title crossed out, and leaves the progress count. A question (`[?]`) is marked
   by its ? glyph alone; it is open: it counts with what is left, and Hide done and Clear done leave it.
   The current item (`[*]`) keeps its place in the list in the accent colour, and shows in the NOW card at the
   top, with its group beside NOW (as `NOW · Release`), its id, and **Done**. Starting an item makes the one
@@ -141,12 +142,15 @@ description, in any case), so `/todo note 3 #ux` tags todo 3 without touching it
 ## From 0.12.0
 
 - Help is a short panel with ✕ to close it, in the ⋯ menu's border; the full reference is `/todo help`.
+- Search is a panel too: a title row with ✕, and while anything narrows the list, how many match and
+  Clear all (the field and every tag). The ✕ inside the field is gone. ⌕ and ⋯ fill in while open.
+- Skipped shows ⊖ (it was ⊘): the circle the other states share, with the minus of `[-]`.
 
 ## From 0.11
 
 0.12 changes how the pane looks; the file and the commands are the same.
 
-- Glyphs in place of emoji: ○ ▶ ◐ ? ✓ ⊘, one cell wide, so they line up on every surface.
+- Glyphs in place of emoji: ○ ▶ ◐ ? ✓ ⊖, one cell wide, so they line up on every surface.
 - The id moved after the title, `Fix login ^12`, where it reads as an id and not a count.
 - Tags that end a title are drawn only as its tag buttons, not twice.
 - The add field moved to the top. Sort, Expand All, Hide Done, Clear Done, Open File and Help moved into the
