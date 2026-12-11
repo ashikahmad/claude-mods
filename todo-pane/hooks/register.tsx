@@ -120,10 +120,10 @@ const HAIRLINE =
   '<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="1" viewBox="0 0 400 1" preserveAspectRatio="none">' +
   '<rect width="400" height="1" fill="rgba(128,128,128,0.35)"/></svg>'
 /**
- * The desktop border of the ⋯ menu and a row's strip: `inactive`, a mid grey that stands out from the pane on
- * light and dark alike, where the default border is faint. The terminal keeps its dim one.
+ * The desktop border of the ⋯ menu and a row's strip: `subtle`, a medium grey on light and dark alike, between
+ * the default border (faint there) and `inactive` (too strong for a frame). The terminal keeps its dim one.
  */
-const MENU_BORDER = 'inactive'
+const MENU_BORDER = 'subtle'
 /** How many tags the search block offers to filter by. */
 const MAX_TAG_CHIPS = 16
 
