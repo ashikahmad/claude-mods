@@ -1723,9 +1723,10 @@ export const register: Register = (on, options) => {
         </Box>
         {current.error && <Text color="error">{current.error}</Text>}
 
-        {/* ⋯: what acts on the list as a whole, in place under the header. */}
+        {/* ⋯: what acts on the list as a whole, in place under the header. Its border, the help's, the Clear question's
+            and a row's strip are dim in the terminal only: dimmed, a desktop's border all but vanishes on a dark theme. */}
         {isMenuShown && current.path && (
-          <Box key="todo-menu-block" flexDirection="column" borderStyle="round" borderDimColor paddingX={1}>
+          <Box key="todo-menu-block" flexDirection="column" borderStyle="round" borderDimColor={isTerminal} paddingX={1}>
             {total > 1 && !isFiltering && menuRow('todo-sort', sorting ? 'Stop reordering' : 'Reorder…', toggleSort, '▲▼')}
             {allKeys.length > 0 && menuRow('todo-expand', isAllOpen ? 'Collapse notes' : 'Expand notes', toggleAll)}
             {closed > 0 && menuRow('todo-hide', 'Hide done', async () => void (await update($, hideDone, was => !was)), hiding ? '✓' : undefined, hiding ? 'success' : undefined)}
@@ -1737,7 +1738,7 @@ export const register: Register = (on, options) => {
 
         {/* Help, opened from ⋯: the same text /todo help prints. */}
         {showsHelp && (
-          <Box key="todo-help-block" flexDirection="column" borderStyle="round" borderDimColor paddingX={1}>
+          <Box key="todo-help-block" flexDirection="column" borderStyle="round" borderDimColor={isTerminal} paddingX={1}>
             {HELP.join('\n').split('\n').map((line, n) => (
               <Text key={`todo-help-${n}`} size="caption" dimColor={line !== '' && !/^(States|Commands)/.test(line)} wrap="wrap">
                 {line === '' ? ' ' : line}
@@ -1831,7 +1832,7 @@ export const register: Register = (on, options) => {
 
         {/* The question, asked in place: nothing is removed without an answer. */}
         {asking && !sorting && doneIn(asking.group) > 0 && (
-          <Box key="todo-clear-ask" flexDirection="column" borderStyle="round" borderDimColor paddingX={1} gap="xs">
+          <Box key="todo-clear-ask" flexDirection="column" borderStyle="round" borderDimColor={isTerminal} paddingX={1} gap="xs">
             <Text size="caption">
               {`Clear ${doneIn(asking.group)} done ${doneIn(asking.group) === 1 ? 'item' : 'items'}${asking.group ? ` in ${groupName(asking.group)}` : ''}?`}
             </Text>
@@ -2046,7 +2047,7 @@ export const register: Register = (on, options) => {
                         marginLeft={2}
                         marginTop={isTerminal ? 0 : 'xs'}
                         marginBottom={isTerminal ? 0 : 'xs'}
-                        {...(isTerminal ? {} : { borderStyle: 'single' as const, borderDimColor: true, paddingX: 'sm' as const, paddingY: 'xs' as const })}
+                        {...(isTerminal ? {} : { borderStyle: 'single' as const, paddingX: 'sm' as const, paddingY: 'xs' as const })}
                       >
                         {TOOLBAR_STATES.filter(({ state }) => state !== item.state).map(({ state, word, label }) => (
                           <Button key={`todo-bar-${key}-${word}`} plain onPress={thenClose(set(i, () => state))}>
