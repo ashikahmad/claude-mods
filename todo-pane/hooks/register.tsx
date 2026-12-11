@@ -69,12 +69,6 @@ const KEEP = 5
  * label, so a glyph lines up with the text above it. team-pane does the same.
  */
 const DESKTOP_BUTTON_INSET = -0.5
-/**
- * How far the desktop's ▷ toggle is pulled left, in cells: the button's inset and the triangle's own side
- * bearing at caption size, so it starts where the title's first letter and the opened note do. Seen live:
- * at DESKTOP_BUTTON_INSET it sat about a cell to the right of both.
- */
-const NOTE_TOGGLE_INSET = -1
 
 const ITEM = /^- \[([ xX*/?-])\] ?(.*)$/
 /** An item's id, last on its line: ` ^12`. Numeric only: `^abc`, an Obsidian block id, stays in the title. */
@@ -1565,41 +1559,49 @@ export const register: Register = (on, options) => {
       const own = tagsOf(item)
       if (first === undefined && own.length === 0) return undefined
       const isShown = first !== undefined && isOpen(item, id)
+      const afterLine = first !== undefined && !isShown
       return (
-        <Box key={`todo-meta-${id}`} flexDirection="column">
-          <Box flexDirection="row" alignItems="flex-start">
-            {first !== undefined && (
-              // Pulled back on the desktop, so ▷ lines up with the title above it and the note under it.
-              <Box flexShrink={0} marginLeft={isTerminal ? 0 : NOTE_TOGGLE_INSET}>
-                <Button key={`todo-notes-${id}`} label={isShown ? 'Hide notes' : 'Show notes'} plain dimColor onPress={toggleNotes(item, id)}>
-                  {/* A space after: the gap from the text, and more to press in the terminal. */}
-                  <Text size="caption">{`${triangle(isShown)} `}</Text>
-                </Button>
+        // A disclosure: ▷ in its own column, and beside it the note's line, or, opened, the note whole, so the
+        // note starts where its line did. Tags follow the line; opened, they head the column.
+        <Box key={`todo-meta-${id}`} flexDirection="row" alignItems="flex-start">
+          {first !== undefined && (
+            // Pulled back on the desktop by its button inset, as every glyph button in the pane is.
+            <Box flexShrink={0} marginLeft={isTerminal ? 0 : DESKTOP_BUTTON_INSET}>
+              <Button key={`todo-notes-${id}`} label={isShown ? 'Hide notes' : 'Show notes'} plain dimColor onPress={toggleNotes(item, id)}>
+                {/* A space after: the gap from the text, and more to press in the terminal. */}
+                <Text size="caption">{`${triangle(isShown)} `}</Text>
+              </Button>
+            </Box>
+          )}
+          <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
+            {(afterLine || own.length > 0) && (
+              <Box flexDirection="row" alignItems="flex-start">
+                {afterLine && (
+                  // minWidth 0, so the line is cut at the pane's edge with its ellipsis, the tags kept.
+                  <Box flexShrink={1} minWidth={0}>
+                    <Text size="caption" dimColor wrap="truncate-end">
+                      {first}
+                    </Text>
+                  </Box>
+                )}
+                {own.length > 0 && (
+                  <Box
+                    key={`todo-tags-${id}`}
+                    flexDirection="row"
+                    gap={isTerminal ? 1 : 0}
+                    flexWrap="wrap"
+                    flexShrink={afterLine ? 0 : 1}
+                    // After the line, a gap; at the column's start on the desktop, pulled back by the button inset,
+                    // so a tag's # starts where the text beside or under it does.
+                    marginLeft={afterLine ? (isTerminal ? 1 : 'xs') : isTerminal ? 0 : DESKTOP_BUTTON_INSET}
+                  >
+                    {own.map(tag => tagButton(tag, `todo-tag-${id}-${tag}`))}
+                  </Box>
+                )}
               </Box>
             )}
-            {first !== undefined && !isShown && (
-              // minWidth 0, so the line is cut at the pane's edge with its ellipsis, the tags kept.
-              <Box flexShrink={1} minWidth={0}>
-                <Text size="caption" dimColor wrap="truncate-end">
-                  {first}
-                </Text>
-              </Box>
-            )}
-            {own.length > 0 && (
-              <Box
-                key={`todo-tags-${id}`}
-                flexDirection="row"
-                gap={isTerminal ? 1 : 0}
-                flexWrap="wrap"
-                flexShrink={first !== undefined && !isShown ? 0 : 1}
-                // After the note's line, a gap; at the line's start on the desktop, pulled back by its button inset.
-                marginLeft={first !== undefined && !isShown ? (isTerminal ? 1 : 'xs') : isTerminal ? 0 : DESKTOP_BUTTON_INSET}
-              >
-                {own.map(tag => tagButton(tag, `todo-tag-${id}-${tag}`))}
-              </Box>
-            )}
+            {isShown && <Markdown key={`todo-note-${id}`} text={notesMarkdown(item)} dimColor />}
           </Box>
-          {isShown && <Markdown key={`todo-note-${id}`} text={notesMarkdown(item)} dimColor />}
         </Box>
       )
     }
@@ -1807,15 +1809,14 @@ export const register: Register = (on, options) => {
 
         {/* Add: at the top, where a new task is thought of. Gone while reordering. */}
         {current.path && !sorting && (
-          // A row whose one child grows: the desktop field takes the pane's width, not its own fixed one.
-          <Box key="todo-add-row" flexDirection="row" width="100%">
-            <Box key="todo-add-grow" flexGrow={1} flexShrink={1} minWidth={0} flexDirection="column">
+          // The desktop draws its field at a fixed width, whatever the box around it: the placeholder is short to fit.
+          <Box key="todo-add-row" flexDirection="column" width="100%">
             {/* A new key after each add empties the field. */}
             <Input
               key={`todo-add-${added}`}
               // The terminal draws an empty field as dim text alone, like a note; the label marks it as a field.
               label={isTerminal ? 'Add Task' : undefined}
-              placeholder="@group Add a task #tag"
+              placeholder="@group New task #tag"
               submitLabel="Add Task"
               onSubmit={async (value: string) => {
                 const text = value.trim()
@@ -1828,7 +1829,6 @@ export const register: Register = (on, options) => {
                 if (isFiltering && !matches({ state: ' ', text: body, notes: [] }, query, tags)) await closeSearch()
               }}
             />
-            </Box>
           </Box>
         )}
 

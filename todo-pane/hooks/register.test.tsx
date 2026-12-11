@@ -318,7 +318,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     // The terminal labels the field Add Task; the desktop draws a field of its own.
     const field = (await ui.find({ key: 'todo-add-0' })) as any
     expect(field?.props.label).toBe(surface === 'terminal' ? 'Add Task' : undefined)
-    expect(field?.props.placeholder).toBe('@group Add a task #tag')
+    expect(field?.props.placeholder).toBe('@group New task #tag')
     // A new item lands ungrouped, above the first heading; @group files it.
     await ui.input({ key: 'todo-add-0', text: 'A2' })
     expect(plain(files.get(PATH))).toBe('- [ ] A2\n\n## Alpha\n- [x] A1\n')
@@ -573,9 +573,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const line = around.find(text => text.includes('first line'))!
     expect(line).toBeTruthy()
     expect(line.includes('One')).toBe(false)
-    // On the desktop its box is pulled back a cell, the button's inset and the triangle's bearing, in line with the title.
+    // On the desktop its box is pulled back half a cell, the inset the desktop gives a button's label.
     const toggleBox = boxes.find(box => JSON.stringify(box) === around[0])
-    expect(toggleBox?.props.marginLeft).toBe(surface === 'desktop' ? -1 : 0)
+    expect(toggleBox?.props.marginLeft).toBe(surface === 'desktop' ? -0.5 : 0)
     await ui.press({ key: 'todo-notes-1' })
     // Open, the notes are one block of markdown, the shared indent off, so the sub-point stays nested.
     expect((await ui.find({ key: 'todo-note-1' }))?.props.text).toBe('first line\nsecond line\n  - a sub-point')
