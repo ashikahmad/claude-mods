@@ -1687,8 +1687,10 @@ for (const surface of ['terminal', 'desktop'] as const) {
     fakeHost(on, new Map([[PATH, '- [ ] One\n']]))
     await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect((await ui.find({ type: 'Text', text: /^Click a circle|^⋯ on a row/ }))?.text).toBe(
-      surface === 'desktop' ? 'Click a circle to tick it · hover a row for ▶ and ⋯' : '⋯ on a row for its actions · / search',
+    // Headed NOTE:, a line of space above it.
+    expect(((await ui.find({ key: 'todo-note-line' })) as any)?.props.marginTop).toBe(surface === 'desktop' ? 'sm' : 1)
+    expect((await ui.find({ type: 'Text', text: /^NOTE: / }))?.text).toBe(
+      surface === 'desktop' ? 'NOTE: Click a circle to tick it · hover a row for ▶ and ⋯' : 'NOTE: ⋯ on a row for its actions · / search',
     )
     expect(await ui.find({ type: 'Text', text: /^\?  \[/ })).toBeFalsy()
     await choose(ui, 'todo-help')

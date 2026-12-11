@@ -2139,13 +2139,18 @@ export const register: Register = (on, options) => {
           )
         })}
 
-        <Text size="caption" dimColor>
-          {sorting
-            ? '▲ ▼ move a task; at a group’s edge it moves into the next group'
-            : canHover
-            ? 'Click a circle to tick it · hover a row for ▶ and ⋯'
-            : '⋯ on a row for its actions · / search'}
-        </Text>
+        {/* The note under the list: a line of space above it, and NOTE: so it reads apart from the last row. */}
+        <Box key="todo-note-line" marginTop={isTerminal ? 1 : 'sm'}>
+          <Text size="caption" dimColor>
+            {`NOTE: ${
+              sorting
+                ? '▲ ▼ move a task; at a group’s edge it moves into the next group'
+                : canHover
+                ? 'Click a circle to tick it · hover a row for ▶ and ⋯'
+                : '⋯ on a row for its actions · / search'
+            }`}
+          </Text>
+        </Box>
       </Box>
     )
   })
