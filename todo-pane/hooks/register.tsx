@@ -119,6 +119,11 @@ function progressSvg(fraction: number): string {
 const HAIRLINE =
   '<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="1" viewBox="0 0 400 1" preserveAspectRatio="none">' +
   '<rect width="400" height="1" fill="rgba(128,128,128,0.35)"/></svg>'
+/**
+ * The desktop border of the ⋯ menu and a row's strip: `inactive`, a mid grey that stands out from the pane on
+ * light and dark alike, where the default border is faint. The terminal keeps its dim one.
+ */
+const MENU_BORDER = 'inactive'
 /** How many tags the search block offers to filter by. */
 const MAX_TAG_CHIPS = 16
 
@@ -1726,7 +1731,7 @@ export const register: Register = (on, options) => {
         {/* ⋯: what acts on the list as a whole, in place under the header. Its border, the help's, the Clear question's
             and a row's strip are dim in the terminal only: dimmed, a desktop's border all but vanishes on a dark theme. */}
         {isMenuShown && current.path && (
-          <Box key="todo-menu-block" flexDirection="column" borderStyle="round" borderDimColor={isTerminal} paddingX={1}>
+          <Box key="todo-menu-block" flexDirection="column" borderStyle="round" borderDimColor={isTerminal} borderColor={isTerminal ? undefined : MENU_BORDER} paddingX={1}>
             {total > 1 && !isFiltering && menuRow('todo-sort', sorting ? 'Stop reordering' : 'Reorder…', toggleSort, '▲▼')}
             {allKeys.length > 0 && menuRow('todo-expand', isAllOpen ? 'Collapse notes' : 'Expand notes', toggleAll)}
             {closed > 0 && menuRow('todo-hide', 'Hide done', async () => void (await update($, hideDone, was => !was)), hiding ? '✓' : undefined, hiding ? 'success' : undefined)}
@@ -2047,7 +2052,7 @@ export const register: Register = (on, options) => {
                         marginLeft={2}
                         marginTop={isTerminal ? 0 : 'xs'}
                         marginBottom={isTerminal ? 0 : 'xs'}
-                        {...(isTerminal ? {} : { borderStyle: 'single' as const, paddingX: 'sm' as const, paddingY: 'xs' as const })}
+                        {...(isTerminal ? {} : { borderStyle: 'single' as const, borderColor: MENU_BORDER, paddingX: 'sm' as const, paddingY: 'xs' as const })}
                       >
                         {TOOLBAR_STATES.filter(({ state }) => state !== item.state).map(({ state, word, label }) => (
                           <Button key={`todo-bar-${key}-${word}`} plain onPress={thenClose(set(i, () => state))}>
