@@ -135,9 +135,12 @@ const NOTE_LINE_NUDGE = 0.24
  * The desktop's hover tint for a list row: grey at low alpha, so it reads on light and dark alike, and ties
  * a row's trailing ▶ ⋯ to its title across a wide pane. Square: a round border for corners added space.
  */
-/** The selected row while reordering: a tint stronger than the hover's on the desktop; a grey band in the terminal. */
+/**
+ * The selected row while reordering: a tint stronger than the hover's on the desktop; in the terminal the
+ * theme's `subtle` grey, which follows a light or dark theme (a fixed dark grey drew as black in 16 colours).
+ */
 const PICKED_TINT = 'rgba(128,128,128,0.18)'
-const PICKED_TERMINAL = 'rgb(60,60,60)'
+const PICKED_TERMINAL = 'subtle'
 const HOVER_TINT = 'rgba(128,128,128,0.08)'
 /** How many tags the search block offers to filter by. */
 const MAX_TAG_CHIPS = 16
@@ -1370,7 +1373,7 @@ async function moveGroupNamed($: EngineInterface, name: string, by: -1 | 1): Pro
  * ↑ or ↓ while reordering: alone it selects the one above or below, with Shift it moves the selected one.
  * False when it isn't reordering, so the key goes on as it would.
  */
-async function sortKey($: EngineInterface, key: string, shift: boolean): Promise<boolean> {
+async function sortKey($: EngineInterface, key: string, shift: boolean, isHeld = false): Promise<boolean> {
   if (key !== 'up' && key !== 'down') return false
   const current = await read($, view)
   if (!(await read($, isSorting)) || current.items.length < 2) return false
@@ -1385,14 +1388,20 @@ async function sortKey($: EngineInterface, key: string, shift: boolean): Promise
     await update($, sortPick, () => picked)
     return true
   }
-  const said = was!.startsWith('group:') ? await moveGroupNamed($, was!.slice(6), by) : await moveTask($, was!.slice(5), by)
-  if (said) await $.ui.toast(said)
+  const run = async () => {
+    const said = was!.startsWith('group:') ? await moveGroupNamed($, was!.slice(6), by) : await moveTask($, was!.slice(5), by)
+    if (said) await $.ui.toast(said)
+  }
+  // A key hook has 50 ms to answer, or the key goes on as well (out of the pane): the move, a write of the
+  // file, runs just after it answers.
+  if (isHeld) $.clock.after(0, () => void run())
+  else await run()
   return true
 }
 
 /** ↑ or ↓ in the pane, in the terminal: taken while reordering, the focus following the selection. */
 async function onArrow($: EngineInterface, e: { key: string; shift?: true }, next: (e: any) => Promise<any>): Promise<any> {
-  if (!(await sortKey($, e.key, e.shift === true))) return next(e)
+  if (!(await sortKey($, e.key, e.shift === true, true))) return next(e)
   const picked = await read($, sortPick)
   if (picked) void $.ui.focus({ requestId: PANE, key: pickButton(picked) }).catch(() => undefined)
   return {}
