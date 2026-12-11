@@ -2042,7 +2042,14 @@ export const register: Register = (on, options) => {
                       </Text>
                     </Box>
                   </Box>
-                  {rule(`todo-rule-${place}`)}
+                  {/* On the desktop a little space between the title and its rule; the terminal's sits on the next line. */}
+                  {isTerminal ? (
+                    rule(`todo-rule-${place}`)
+                  ) : (
+                    <Box key={`todo-rule-box-${place}`} flexDirection="column" width="100%" marginTop="xs">
+                      {rule(`todo-rule-${place}`)}
+                    </Box>
+                  )}
                 </Box>
               )}
               {!isFolded &&
