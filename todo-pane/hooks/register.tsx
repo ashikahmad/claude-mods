@@ -122,8 +122,8 @@ const HAIRLINE =
  * the default border (faint there) and `inactive` (too strong for a frame). The terminal keeps its dim one.
  */
 const MENU_BORDER = 'subtle'
-/** How far the desktop's note line is lowered beside ▷ and its tags, in lines: about two pixels. */
-const NOTE_LINE_NUDGE = 0.12
+/** How far the desktop's note line is lowered beside ▷ and its tags, in lines: about four pixels. */
+const NOTE_LINE_NUDGE = 0.24
 /** How many tags the search block offers to filter by. */
 const MAX_TAG_CHIPS = 16
 
