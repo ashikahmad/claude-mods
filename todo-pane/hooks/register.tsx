@@ -1565,10 +1565,11 @@ export const register: Register = (on, options) => {
               <Box
                 key={`todo-tags-${id}`}
                 flexDirection="row"
-                gap={isTerminal ? 1 : 'xs'}
+                gap={isTerminal ? 1 : 0}
                 flexWrap="wrap"
                 flexShrink={first !== undefined && !isShown ? 0 : 1}
-                marginLeft={first !== undefined && !isShown ? (isTerminal ? 1 : 'xs') : 0}
+                // After the note's line, a gap; at the line's start on the desktop, pulled back by its button inset.
+                marginLeft={first !== undefined && !isShown ? (isTerminal ? 1 : 'xs') : isTerminal ? 0 : DESKTOP_BUTTON_INSET}
               >
                 {own.map(tag => tagButton(tag, `todo-tag-${id}-${tag}`))}
               </Box>
@@ -1608,7 +1609,8 @@ export const register: Register = (on, options) => {
       counted > 0 &&
       (isTerminal ? progressLine() : Svg !== undefined ? (
         <Box flexDirection="row" alignItems="center" gap="sm">
-          <Box flexGrow={1} flexShrink={1} minWidth={0}>
+          {/* A column, so the bar stretches across it as it did under the header; full width, shrunk by the figure. */}
+          <Box flexGrow={1} flexShrink={1} minWidth={0} width="100%" flexDirection="column">
             <Svg source={progressSvg(done / Math.max(1, counted))} alt={progressLabel} height={4} />
           </Box>
           <Box flexShrink={0}>
@@ -1695,7 +1697,8 @@ export const register: Register = (on, options) => {
                     'Search',
                     showsSearch,
                     showsSearch ? closeSearch : async () => void (await update($, isSearchOpen, () => true)),
-                    '/',
+                    // The terminal draws it as `/: ⌕`; a desktop draws a key cap beside the button, so none there.
+                    isTerminal ? '/' : undefined,
                   )}
                 {headerToggle('todo-menu', '⋯', 'More', isMenuShown, async () => void (await update($, isMenuOpen, was => !was)))}
               </Box>
@@ -1972,7 +1975,8 @@ export const register: Register = (on, options) => {
                   <Box key={`todo-row-${key}`} flexDirection="column" marginTop={!isTerminal && n > 0 ? 'xs' : 0}>
                     <Box flexDirection="row" alignItems="flex-start">
                       {/* The glyph's button pulled back by the desktop's inset, in line with the text above. */}
-                      <Box width={2} flexShrink={0} marginLeft={isTerminal ? 0 : DESKTOP_BUTTON_INSET}>
+                      {/* Two cells in the terminal; three on the desktop, whose native button pads its label and clips it in less. */}
+                      <Box width={isTerminal ? 2 : 3} flexShrink={0} marginLeft={isTerminal ? 0 : DESKTOP_BUTTON_INSET}>
                         <Button key={`todo-${key}`} plain dimColor={isDone && item.state !== 'x'} onPress={set(i, state => TICK[state])}>
                           <Text color={GLYPH_COLOR[item.state]}>{GLYPH[item.state]}</Text>
                         </Button>

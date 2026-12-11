@@ -758,7 +758,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await ui.find({ key: 'todo-search-0' })).toBeFalsy()
     const open = (await ui.find({ key: 'todo-search-open' })) as any
     expect(open?.text).toBe('⌕')
-    expect(open?.props).toMatchObject({ label: 'Search', hotkey: '/' })
+    expect(open?.props.label).toBe('Search')
+    expect(open?.props.hotkey).toBe(surface === 'terminal' ? '/' : undefined)
     const header = ((await ui.findAll({ type: 'Box' })) as any[])
       .map(box => JSON.stringify(box))
       .filter(text => text.includes('"todo-menu"'))
