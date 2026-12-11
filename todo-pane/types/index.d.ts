@@ -39,8 +39,11 @@ export type Collapsed = { path: string; groups: string[] }
 /** What Clear Done asks about: the whole list, or one group. */
 export type ClearScope = { group?: string }
 
+/** What Reorder moves: tasks, or whole groups (each shown folded to its heading). */
+export type SortMode = 'tasks' | 'groups'
+
 declare module 'claude-code' {
   interface PluginState {
-    'todo-pane': { view: Shaped<TodoView>; isSorting: boolean; hideDone: boolean; clearing: ClearScope | null; expanded: string[]; search: string; isSearchOpen: boolean; isHelpOpen: boolean; isMenuOpen: boolean; cleared: number | null; toolbarRow: string | null; filter: string[]; collapsed: Collapsed | null }
+    'todo-pane': { view: Shaped<TodoView>; isSorting: boolean; hideDone: boolean; clearing: ClearScope | null; expanded: string[]; search: string; isSearchOpen: boolean; isHelpOpen: boolean; isMenuOpen: boolean; cleared: number | null; toolbarRow: string | null; filter: string[]; collapsed: Collapsed | null; sortMode: SortMode; sortPick: string | null }
   }
 }

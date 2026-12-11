@@ -61,21 +61,22 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
 - **⌕** (or `/` while the pane has the keyboard) opens a search field under the header. It matches titles and
   notes (tags included), in any case. Under the field, **Filter:** offers the list's tags; pressing one, there
   or on a row, filters the list by it, and more tags narrow it further. The others are grey; an active tag
-  ends in ✕ (blue and bold in the terminal, outlined in blue in the desktop app): tap it to remove it. ✕ beside the field clears the typed text.
-  While the field shows, ⌕ stays selected; pressing it again closes the field and ends the search and the
-  filter with it. Each group's count says how many of its items match (`3 of 8`), or `No match`. Typing an
+  ends in ✕ (blue and bold in the terminal, outlined in blue in the desktop app): tap it to remove it. While anything narrows the list, a line
+  says how many tasks match, with **Clear all**: it empties the field and drops every tag, and the panel stays
+  open. The panel has a title row with ✕; ✕, or ⌕ pressed again, closes it and ends the search and the filter.
+  While it shows, ⌕ is drawn as selected (filled in the desktop app, the accent in the terminal). Each group's count says how many of its items match (`3 of 8`), or `No match`. Typing an
   id, as `12` or `^12`, finds that item too. Ids stay as they are, so `/todo done 7` means the same item
   filtered or not. Reordering is off while searching or filtering, and the NOW card always shows. Adding an
   item the search or filter would hide clears them, so the new item shows.
-- Each state has a one-cell glyph: ○ to do, ▶ current, ◐ half-done, ? question, ✓ done, ⊘ skipped. Click an
+- Each state has a one-cell glyph: ○ to do, ▶ current, ◐ half-done, ? question, ✓ done, ⊖ skipped. Click an
   item's glyph to tick it done (or back to to do). **⋯** at a row's end opens a strip under it with every
-  state but the item's own (▶ Start, ◐ Half, ? Ask, ✓ Done, ⊘ Skip, ○ Reset) and ✎ Edit; ⋯ again closes it,
+  state but the item's own (▶ Start, ◐ Half, ? Ask, ✓ Done, ⊖ Skip, ○ Reset) and ✎ Edit; ⋯ again closes it,
   and a state or ✎ Edit does too. One row's at a time. In the desktop app ▶ and ⋯ show when the row is
   hovered, ▶ making it current in one click; in the terminal, VS Code and the mobile app (no hover there) ⋯
   stays on every row, and Start is in its strip. The `/todo` commands set states too: a state's character
   works as its command (`/todo x 12`, `/todo ? 12`, `/todo * 12`, `/todo / 12`, `/todo - 12`, `/todo o 12`
   for to do), on several items at once (`/todo x 3 7 9`).
-- Skipped (`[-]`) shows ⊘ with its title crossed out, and leaves the progress count. A question (`[?]`) is marked
+- Skipped (`[-]`) shows ⊖ with its title crossed out, and leaves the progress count. A question (`[?]`) is marked
   by its ? glyph alone; it is open: it counts with what is left, and Hide done and Clear done leave it.
   The current item (`[*]`) keeps its place in the list in the accent colour, and shows in the NOW card at the
   top, with its group beside NOW (as `NOW · Release`), its id, and **Done**. Starting an item makes the one
@@ -84,8 +85,15 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
   (`· todo 12 has a question` where one waits) and offers **Start next**, which starts the first open item.
 - **⋯** in the header holds what acts on the list as a whole: Reorder…, Expand notes, Hide done, Clear done…,
   Open file and Help & shortcuts. Each closes the menu.
-- **Reorder…** turns on reordering: a bar says so, ▲ ▼ move a task one place, and at a group's edge into the
-  next group (empty ones too). **Done** on the bar turns it off.
+- **Reorder…** turns on reordering. Its bar chooses what moves, **Tasks** or **Groups** (with two groups or
+  more), and has **Done**. Tasks: ▲ ▼ move a task one place, and at a group's edge into the next group (empty
+  ones too). Groups: each group shows as its heading alone, with ▲ ▼ that move it whole; Ungrouped, the items
+  above the first heading, stays first. Keys: ↑ ↓ select a task or a group, Shift+↑ ↓ move it; a press on its
+  ▲ ▼, or the focus landing on its buttons, selects it too, and the selected one is tinted. The terminal hears
+  the keys in the pane; the desktop app only in a key area on the bar, once it is clicked (until Escape or a
+  click elsewhere). While reordering each task is one line: the NOW card, notes and tags are hidden,
+  search and Help close, and done items show even with Hide done on, as a move steps past them. **Done** on the
+  bar turns it off; so does opening search or Help.
 - **Hide done** hides done and skipped items; each group shows `✓ n done · show` in their place, which shows
   them again. **Clear done…** asks before it removes them: **Clear all**, or **Keep last 5** once more than five
   are done. Then **Undo** puts them back, as long as the file is as the clear left it (a later change is never
@@ -109,8 +117,9 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
   the first line is the title (a `^n` at its end is refused: an id can't be edited), every later line a note,
   indented again in the file. A message with no line break is all title, and the notes go. The reply says
   what changed (`todo 12: title, 3 notes, 1 removed`). ✎ Edit in a row's ⋯ strip does the same.
-- **Help & shortcuts**, in ⋯, shows each state (its glyph, its character, its command), how items are named,
-  and the commands; `/todo help` prints the same.
+- **Help & shortcuts**, in ⋯, opens a short panel: the states, what to do in the pane, and six common
+  commands. ✕ closes it (as does Help & shortcuts again). `/todo help` prints the whole reference: each
+  state's character and command, how items are named, and every command.
 - Claude is told where the list is, reads it when asked about progress, edits it when asked, and keeps it
   current while it works on items from it. It is told to write ` ^N` on items it adds, keep ids when it
   edits, and name items as todo 12 (never #12, which spells a tag).
@@ -130,18 +139,30 @@ Commands: `/todo` (open the pane), `/todo add [<id|>id|@group] <text> [^n]` (whe
 end of Ungrouped by default; `^n` picks a free id up to the next one), `/todo group <name>`,
 `/todo start|half|ask|done|skip|reset <id> [<id>…]` (or `* / ? x - o`), `/todo mv <id> <id|>id|@group`
 (`<4` just before todo 4, `>4` just after it, taking its group; `@group` the group's end, `@group!` or `mv!`
-its top), `/todo edit <id>`, `/todo note <id> <text>` (add a line to its description, after its last one),
+its top), `/todo mv @group <@other|>@other` (a whole group, just before or after another), `/todo edit <id>`, `/todo note <id> <text>` (add a line to its description, after its last one),
 `/todo rm <id>`, `/todo rm @group` (its done and skipped items go, the rest move to the end of Ungrouped, then
 the heading and its intro; `rm @-` is `clear @-`), `/todo clear [@group] [keep <n>]` (remove done and skipped items), `/todo renumber`,
 `/todo open`, `/todo path`, `/todo help`. `@word` names the first group whose name starts with it, else the
 first that contains it, in any case; `@-` is Ungrouped, and a bare `@` is refused. `note` leaves out a `#tag` the item has already (in its title or
 description, in any case), so `/todo note 3 #ux` tags todo 3 without touching its title.
 
+## From 0.12
+
+- Help is a short panel with ✕ to close it, in the ⋯ menu's border; the full reference is `/todo help`.
+- Search is a panel too: a title row with ✕, and while anything narrows the list, how many match and
+  Clear all (the field and every tag). The ✕ inside the field is gone. ⌕ and ⋯ fill in while open.
+- Reordering hides the NOW card, notes and tags, and closes search and Help. It moves Tasks or Groups (each group
+  folded to its heading), as `/todo mv @group <@other|>@other` does too. ↑ ↓ select and Shift+↑ ↓ move; on the
+  desktop in a key area on the bar.
+- A task's ⋯ strip has a dim round border in the terminal too, as the ⋯ menu has.
+- The NOW card has ⋯ beside Done: Half, Ask, Skip, Reset and ✎ Edit, as a row's strip has.
+- Skipped shows ⊖ (it was ⊘): the circle the other states share, with the minus of `[-]`.
+
 ## From 0.11
 
 0.12 changes how the pane looks; the file and the commands are the same.
 
-- Glyphs in place of emoji: ○ ▶ ◐ ? ✓ ⊘, one cell wide, so they line up on every surface.
+- Glyphs in place of emoji: ○ ▶ ◐ ? ✓ ⊖, one cell wide, so they line up on every surface.
 - The id moved after the title, `Fix login ^12`, where it reads as an id and not a count.
 - Tags that end a title are drawn only as its tag buttons, not twice.
 - The add field moved to the top. Sort, Expand All, Hide Done, Clear Done, Open File and Help moved into the
