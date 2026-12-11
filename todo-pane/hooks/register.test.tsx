@@ -481,6 +481,67 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 }
 
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface}: reordering clears the way: no search, Help, NOW or notes; headings move whole groups`, async ($, on) => {
+    const files = new Map([[PATH, '- [ ] loose\n\n## A\n- [*] a1\n  a note\n- [x] a2\n\n## B\n- [ ] b1 #ios\n']])
+    fakeHost(on, files)
+    await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await ui.press({ key: 'todo-search-open' })
+    await choose(ui, 'todo-help')
+    await choose(ui, 'todo-hide')
+    expect(await ui.find({ key: 'todo-now' })).toBeTruthy()
+    expect(await ui.find({ key: 'todo-notes-2' })).toBeTruthy()
+
+    await choose(ui, 'todo-sort')
+    expect(await ui.find({ key: 'todo-search-block' })).toBeFalsy()
+    expect(await ui.find({ key: 'todo-help-block' })).toBeFalsy()
+    expect(await ui.find({ key: 'todo-now' })).toBeFalsy()
+    expect(await ui.find({ key: 'todo-notes-2' })).toBeFalsy()
+    expect(await ui.find({ key: 'todo-tag-4-ios' })).toBeFalsy()
+    // Headings stay, with their counts; done tasks show, Hide done or not, as a move steps past them.
+    expect(await summaries(ui)).toEqual(['0/1', '1/2', '0/1'])
+    expect(await ui.find({ key: 'todo-up-3' })).toBeTruthy()
+    // A heading's ▲▼ moves the whole group; Ungrouped, the items above the first heading, has none.
+    expect(await ui.find({ key: 'todo-group-up-Ungrouped' })).toBeFalsy()
+    expect(((await ui.find({ key: 'todo-group-up-A' })) as any)?.props.dimColor).toBe(true)
+    await ui.press({ key: 'todo-group-down-A' })
+    expect(plain(files.get(PATH))).toBe('- [ ] loose\n\n## B\n- [ ] b1 #ios\n\n## A\n- [*] a1\n  a note\n- [x] a2\n')
+    await ui.press({ key: 'todo-group-down-A' }) // already last: nothing changes
+    expect(plain(files.get(PATH))).toBe('- [ ] loose\n\n## B\n- [ ] b1 #ios\n\n## A\n- [*] a1\n  a note\n- [x] a2\n')
+
+    // ⌕ ends reordering, and what it hid comes back.
+    await ui.press({ key: 'todo-search-open' })
+    expect(await ui.find({ key: 'todo-up-1' })).toBeFalsy()
+    expect(await ui.find({ key: 'todo-search-block' })).toBeTruthy()
+    expect(await ui.find({ key: 'todo-now' })).toBeTruthy()
+    expect(await ui.find({ key: 'todo-notes-2' })).toBeTruthy()
+    // So does Help.
+    await choose(ui, 'todo-sort')
+    await choose(ui, 'todo-help')
+    expect(await ui.find({ key: 'todo-up-1' })).toBeFalsy()
+    expect(await ui.find({ key: 'todo-help-block' })).toBeTruthy()
+    await ui.unmount()
+  })
+}
+
+test('/todo mv @group <@other or >@other moves a whole group; Ungrouped stays first', async ($, on) => {
+  const files = new Map([[PATH, '- [ ] loose\n\n## A\n- [ ] a1\n\n## B\nAbout B.\n\n- [ ] b1\n\n## C\n']])
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  const run = async (args: string) => (await $.command.run({ command: 'todo', args })).text
+  expect(await run('mv @B <@A')).toBe('Moved group B before A.')
+  expect(plain(files.get(PATH))).toBe('- [ ] loose\n\n## B\n\nAbout B.\n\n- [ ] b1\n\n## A\n- [ ] a1\n\n## C\n')
+  expect(await run('mv @b >@c')).toBe('Moved group B after C.')
+  expect(plain(files.get(PATH))).toBe('- [ ] loose\n\n## A\n- [ ] a1\n\n## C\n\n## B\n\nAbout B.\n\n- [ ] b1\n')
+  expect(await run('mv @- <@A')).toMatch(/^Ungrouped .* stays first/)
+  expect(await run('mv @A >@-')).toMatch(/^Ungrouped .* stays first/)
+  expect(await run('mv @A <@A')).toBe('A group can’t move next to itself.')
+  expect(await run('mv @Z <@A')).toMatch(/^No group "Z"/)
+  expect(await run('mv @A @C')).toMatch(/^Usage: \/todo mv @group/)
+  expect(await run('mv @ <@A')).toMatch(/^Name a group after @/)
+})
+
 test('clear removes done items: everywhere, in one group, or keeping the last few; an emptied group goes', async ($, on) => {
   const start = '## A\n- [x] a1\n- [x] a2\n\n## B\n- [x] b1\n- [ ] b2\n- [x] b3\n\n## C\n'
   const files = new Map([[PATH, start]])

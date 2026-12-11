@@ -86,7 +86,10 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
 - **⋯** in the header holds what acts on the list as a whole: Reorder…, Expand notes, Hide done, Clear done…,
   Open file and Help & shortcuts. Each closes the menu.
 - **Reorder…** turns on reordering: a bar says so, ▲ ▼ move a task one place, and at a group's edge into the
-  next group (empty ones too). **Done** on the bar turns it off.
+  next group (empty ones too). ▲ ▼ on a group's heading move the whole group; Ungrouped, the items above the
+  first heading, stays first. While reordering each task is one line: the NOW card, notes and tags are hidden,
+  search and Help close, and done items show even with Hide done on, as a move steps past them. **Done** on the
+  bar turns it off; so does opening search or Help.
 - **Hide done** hides done and skipped items; each group shows `✓ n done · show` in their place, which shows
   them again. **Clear done…** asks before it removes them: **Clear all**, or **Keep last 5** once more than five
   are done. Then **Undo** puts them back, as long as the file is as the clear left it (a later change is never
@@ -132,7 +135,7 @@ Commands: `/todo` (open the pane), `/todo add [<id|>id|@group] <text> [^n]` (whe
 end of Ungrouped by default; `^n` picks a free id up to the next one), `/todo group <name>`,
 `/todo start|half|ask|done|skip|reset <id> [<id>…]` (or `* / ? x - o`), `/todo mv <id> <id|>id|@group`
 (`<4` just before todo 4, `>4` just after it, taking its group; `@group` the group's end, `@group!` or `mv!`
-its top), `/todo edit <id>`, `/todo note <id> <text>` (add a line to its description, after its last one),
+its top), `/todo mv @group <@other|>@other` (a whole group, just before or after another), `/todo edit <id>`, `/todo note <id> <text>` (add a line to its description, after its last one),
 `/todo rm <id>`, `/todo rm @group` (its done and skipped items go, the rest move to the end of Ungrouped, then
 the heading and its intro; `rm @-` is `clear @-`), `/todo clear [@group] [keep <n>]` (remove done and skipped items), `/todo renumber`,
 `/todo open`, `/todo path`, `/todo help`. `@word` names the first group whose name starts with it, else the
@@ -144,6 +147,8 @@ description, in any case), so `/todo note 3 #ux` tags todo 3 without touching it
 - Help is a short panel with ✕ to close it, in the ⋯ menu's border; the full reference is `/todo help`.
 - Search is a panel too: a title row with ✕, and while anything narrows the list, how many match and
   Clear all (the field and every tag). The ✕ inside the field is gone. ⌕ and ⋯ fill in while open.
+- Reordering hides the NOW card, notes and tags, and closes search and Help; group headings get ▲ ▼ to move a
+  whole group, as `/todo mv @group <@other|>@other` does.
 - Skipped shows ⊖ (it was ⊘): the circle the other states share, with the minus of `[-]`.
 
 ## From 0.11

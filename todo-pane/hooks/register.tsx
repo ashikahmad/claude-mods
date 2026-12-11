@@ -754,6 +754,18 @@ function moveBy(doc: Doc, i: number, by: -1 | 1): boolean {
   return true
 }
 
+/**
+ * Moves the group at `at` in the file's order one place up (-1) or down (+1), its heading, intro and items
+ * with it. Ungrouped is the items above the first heading, so it stays first.
+ */
+function moveGroup(doc: Doc, at: number, by: -1 | 1): boolean {
+  const to = at + by
+  if (at < 0 || to < 0 || to >= doc.groups.length) return false
+  ;[doc.groups[at], doc.groups[to]] = [doc.groups[to]!, doc.groups[at]!]
+  // change() puts the items back in group order.
+  return true
+}
+
 /** One current item at a time: starting one makes the old one half-done. */
 function setState(item: TodoItem, state: TodoState, doc: Doc) {
   if (state === '*') for (const other of doc.items) if (other !== item && other.state === '*') other.state = '/'
@@ -792,6 +804,7 @@ const USAGE = [
   '/todo start <id>          make it current (the current one becomes half-done); also /todo * <id>',
   '/todo half|ask|done|skip|reset <id> [<id>…]  set the state of one or more; also / ? x - o',
   '/todo mv <id> <id|>id|@group  move it just before or after another item, or to the end of a group (@group! its top)',
+  '/todo mv @group <@other|>@other  move a whole group just before or after another',
   '/todo edit <id>           put the item in the prompt box to change it',
   '/todo note <id> <text>    add a line to its description',
   '/todo rm <id>|@group      remove it; a group: its done items go, the rest move to Ungrouped (rm @- is clear @-)',
@@ -880,7 +893,7 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
   // `mv!` puts it on top, as `@group!` does; `add!` is gone, and said so. A bare `@` names nothing.
   const isTop = /^(add|mv)!$/.test(said0)
   const verb = isTop ? said0.slice(0, -1) : said0
-  const atWords = verb === 'clear' ? rest.filter(word => word.startsWith('@')) : verb === 'mv' ? [rest[1]] : verb === 'add' || verb === 'rm' ? [rest[0]] : []
+  const atWords = verb === 'clear' ? rest.filter(word => word.startsWith('@')) : verb === 'mv' ? [rest[0], rest[1]] : verb === 'add' || verb === 'rm' ? [rest[0]] : []
   if (atWords.some(word => word !== undefined && groupIn(word)?.name === '')) return NO_NAME
   const text = args.trim().slice(said0.length).trim()
   // An id names the item with that id, wherever it is in the file now; never a place.
@@ -981,6 +994,25 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
       return said || `${STATE_NAME[to]}: ${names.join(' · ')}`
     }
     case 'mv': {
+      // A whole group: `mv @group <@other` just before another, `>@other` just after it.
+      const moving = groupIn(rest[0])
+      if (moving) {
+        const place = /^([<>])@(.+)$/.exec(rest[1] ?? '')
+        if (moving.name === '' || !place || rest.length > 2) return 'Usage: /todo mv @group <@other|>@other  (just before or after another group)'
+        if (moving.isLoose || place[2] === '-') return 'Ungrouped is the items above the first heading, so it stays first: move the other groups instead.'
+        let names: [string, string] | undefined
+        const said = await change($, doc => {
+          const from = findGroup(doc, moving.name)
+          const to = findGroup(doc, place[2]!)
+          if (from === undefined) return `No group "${moving.name}". Groups: ${doc.groups.join(', ') || 'none'}.`
+          if (to === undefined) return `No group "${place[2]}". Groups: ${doc.groups.join(', ')}.`
+          if (from === to) return 'A group can’t move next to itself.'
+          doc.groups.splice(doc.groups.indexOf(from), 1)
+          doc.groups.splice(doc.groups.indexOf(to) + (place[1] === '>' ? 1 : 0), 0, from)
+          names = [from, to]
+        })
+        return said || `Moved group ${names![0]} ${place[1] === '<' ? 'before' : 'after'} ${names![1]}.`
+      }
       const usage = 'Usage: /todo mv <id> <id|>id|@group[!]|@-  (<4 just before todo 4, >4 just after it, @- Ungrouped)'
       const target = groupIn(rest[1])
       const by = /^([<>])\^?(\d+)$/.exec(rest[1] ?? '')
@@ -1448,9 +1480,22 @@ export const register: Register = (on, options) => {
     const matching = current.items.filter(shows).length
     // Moving in a partial view is ambiguous: no sorting while filtered.
     const sorting = (await read($, isSorting)) && total > 1 && !isFiltering
+    /** Reordering is a mode of its own: entering it closes search and Help, which a press on either ends. */
     const toggleSort = async () => {
-      await update($, isSorting, wasSorting => !wasSorting)
+      const willSort = !(await read($, isSorting))
+      await update($, isSorting, () => willSort)
       await update($, clearing, () => null)
+      if (!willSort) return
+      await update($, isSearchOpen, () => false)
+      await update($, isHelpOpen, () => false)
+    }
+    const stopSorting = async () => void (await update($, isSorting, () => false))
+    const moveGroupBy = (name: string, by: -1 | 1) => async () => {
+      const said = await change($, doc => {
+        if (!moveGroup(doc, doc.groups.indexOf(name), by)) return doc.groups.includes(name) ? 'Already at the edge.' : `No group "${name}".`
+      })
+      // At the edge, the dimmed arrow says it already.
+      if (said !== 'Already at the edge.') await say(said)
     }
     const hiding = await read($, hideDone)
     const asking = await read($, clearing)
@@ -1786,7 +1831,10 @@ export const register: Register = (on, options) => {
                     '⌕',
                     'Search',
                     showsSearch,
-                    showsSearch ? closeSearch : async () => void (await update($, isSearchOpen, () => true)),
+                    showsSearch ? closeSearch : async () => {
+                      await stopSorting()
+                      await update($, isSearchOpen, () => true)
+                    },
                     // A desktop draws a key cap beside the button, so the terminal alone has the hotkey.
                     isTerminal ? '/' : undefined,
                     '🔎',
@@ -1821,7 +1869,10 @@ export const register: Register = (on, options) => {
               )}
             </Box>
             {menuRow('todo-open', 'Open file', async () => void (await runCommand($, 'open')), '↗')}
-            {menuRow('todo-help', 'Help & shortcuts', async () => void (await update($, isHelpOpen, was => !was)), showsHelp ? '✓' : undefined, showsHelp ? 'success' : undefined)}
+            {menuRow('todo-help', 'Help & shortcuts', async () => {
+              if (!showsHelp) await stopSorting()
+              await update($, isHelpOpen, was => !was)
+            }, showsHelp ? '✓' : undefined, showsHelp ? 'success' : undefined)}
           </Box>
         )}
 
@@ -1989,7 +2040,7 @@ export const register: Register = (on, options) => {
         {/* Reordering: what the arrows do, and Done to stop. */}
         {sorting && (
           <Box key="todo-sort-bar" flexDirection="row" justifyContent="space-between" alignItems="center" gap="sm">
-            <Text size="caption" dimColor>Reordering · ▲▼ cross groups</Text>
+            <Text size="caption" dimColor>Reordering · ▲▼ moves a task, or a group from its heading</Text>
             <Button key="todo-sort-done" variant="primary" onPress={toggleSort}>
               Done
             </Button>
@@ -2032,7 +2083,8 @@ export const register: Register = (on, options) => {
         )}
 
         {/* What is being worked on now; search and filter leave it be. */}
-        {nowItem && (
+        {/* While reordering the current task shows in its group alone, so the rows are all there is. */}
+        {nowItem && !sorting && (
           <Box key="todo-now" flexDirection="column" borderStyle="round" borderColor="claude" paddingX={1}>
             <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap="sm">
               {/* Its group beside NOW; a long one is cut, not the title. */}
@@ -2056,12 +2108,12 @@ export const register: Register = (on, options) => {
           </Box>
         )}
 
-        {!nowItem && total > 0 && (questions.length > 0 || upNextAt >= 0) && (
+        {!nowItem && !sorting && total > 0 && (questions.length > 0 || upNextAt >= 0) && (
           <Box key="todo-now-none" flexDirection="row" justifyContent="space-between" alignItems="center" gap="sm">
             <Box flexShrink={1} minWidth={0}>
               <Text size="caption" dimColor wrap="truncate-end">{`Nothing in progress${questionNote}`}</Text>
             </Box>
-            {upNextAt >= 0 && !sorting && (
+            {upNextAt >= 0 && (
               <Box flexShrink={0}>
                 <Button key="todo-start-next" plain onPress={set(upNextAt, () => '*')}>
                   <Text size="caption" color={isTerminal ? 'claude' : undefined} bold={isTerminal}>Start next</Text>
@@ -2139,6 +2191,17 @@ export const register: Register = (on, options) => {
                       <Text key={`todo-sub-${place}`} size="caption" dimColor tabular>
                         {groupCount(section.rows, shown)}
                       </Text>
+                      {/* Reordering: the whole group moves, in line with the rows' arrows. Ungrouped stays first. */}
+                      {sorting && section.group !== LOOSE && (
+                        <Box flexDirection="row" gap="xs" flexShrink={0}>
+                          <Button key={`todo-group-up-${section.title}`} label="Move group up" plain dimColor={current.groups.indexOf(section.group!) === 0} onPress={moveGroupBy(section.group!, -1)}>
+                            ▲
+                          </Button>
+                          <Button key={`todo-group-down-${section.title}`} label="Move group down" plain dimColor={current.groups.indexOf(section.group!) === current.groups.length - 1} onPress={moveGroupBy(section.group!, 1)}>
+                            ▼
+                          </Button>
+                        </Box>
+                      )}
                     </Box>
                   </Box>
                   {/* On the desktop a little space between the title and its rule; the terminal's sits on the next line. */}
@@ -2183,7 +2246,8 @@ export const register: Register = (on, options) => {
                           {isSkipped ? <Text strikethrough>{shownTitle(item.text)}</Text> : shownTitle(item.text)}
                           <Text size="caption" dimColor tabular weight="regular" bold={false}>{idTag(item)}</Text>
                         </Text>
-                        {metaLine(item, key)}
+                        {/* While reordering, one line a task: no note, no tags. */}
+                        {!sorting && metaLine(item, key)}
                       </Box>
                       {sorting && (
                         <Box flexDirection="row" gap="xs" flexShrink={0}>
@@ -2258,7 +2322,7 @@ export const register: Register = (on, options) => {
           <Text size="caption" dimColor>
             {`NOTE: ${
               sorting
-                ? '▲ ▼ move a task; at a group’s edge it moves into the next group'
+                ? '▲ ▼ on a task moves it, into the next group at an edge; on a heading, the whole group.'
                 : canHover
                 ? 'Click a checkbox to tick/reset it. Hover a task for ▶ (Start) or ⋯ (More).'
                 : 'Click a checkbox to tick/reset it. ⋯ (More) on a task for its actions; / to search.'
