@@ -2193,12 +2193,12 @@ export const register: Register = (on, options) => {
                       </Text>
                       {/* Reordering: the whole group moves, in line with the rows' arrows. Ungrouped stays first. */}
                       {sorting && section.group !== LOOSE && (
-                        <Box flexDirection="row" gap="xs" flexShrink={0}>
+                        <Box flexDirection="row" gap={isTerminal ? 0 : 'xs'} flexShrink={0}>
                           <Button key={`todo-group-up-${section.title}`} label="Move group up" plain dimColor={current.groups.indexOf(section.group!) === 0} onPress={moveGroupBy(section.group!, -1)}>
-                            ▲
+                            {isTerminal ? ' ▲' : '▲'}
                           </Button>
                           <Button key={`todo-group-down-${section.title}`} label="Move group down" plain dimColor={current.groups.indexOf(section.group!) === current.groups.length - 1} onPress={moveGroupBy(section.group!, 1)}>
-                            ▼
+                            {isTerminal ? ' ▼' : '▼'}
                           </Button>
                         </Box>
                       )}
@@ -2250,12 +2250,13 @@ export const register: Register = (on, options) => {
                         {!sorting && metaLine(item, key)}
                       </Box>
                       {sorting && (
-                        <Box flexDirection="row" gap="xs" flexShrink={0}>
+                        // In the terminal each arrow is two cells, its space before it part of the button, as ⋯ is.
+                        <Box flexDirection="row" gap={isTerminal ? 0 : 'xs'} flexShrink={0}>
                           <Button key={`todo-up-${key}`} label="Move up" plain dimColor={i === 0} onPress={move(i, -1)}>
-                            ▲
+                            {isTerminal ? ' ▲' : '▲'}
                           </Button>
                           <Button key={`todo-down-${key}`} label="Move down" plain dimColor={i === total - 1} onPress={move(i, 1)}>
-                            ▼
+                            {isTerminal ? ' ▼' : '▼'}
                           </Button>
                         </Box>
                       )}
