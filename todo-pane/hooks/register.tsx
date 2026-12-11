@@ -1813,7 +1813,7 @@ export const register: Register = (on, options) => {
               key={`todo-add-${added}`}
               // The terminal draws an empty field as dim text alone, like a note; the label marks it as a field.
               label={isTerminal ? 'Add Task' : undefined}
-              placeholder="@group Add a task · #tag"
+              placeholder="@group Add a task #tag"
               submitLabel="Add Task"
               onSubmit={async (value: string) => {
                 const text = value.trim()

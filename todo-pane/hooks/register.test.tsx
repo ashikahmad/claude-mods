@@ -318,7 +318,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     // The terminal labels the field Add Task; the desktop draws a field of its own.
     const field = (await ui.find({ key: 'todo-add-0' })) as any
     expect(field?.props.label).toBe(surface === 'terminal' ? 'Add Task' : undefined)
-    expect(field?.props.placeholder).toBe('@group Add a task · #tag')
+    expect(field?.props.placeholder).toBe('@group Add a task #tag')
     // A new item lands ungrouped, above the first heading; @group files it.
     await ui.input({ key: 'todo-add-0', text: 'A2' })
     expect(plain(files.get(PATH))).toBe('- [ ] A2\n\n## Alpha\n- [x] A1\n')
