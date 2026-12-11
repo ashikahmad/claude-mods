@@ -1561,47 +1561,44 @@ export const register: Register = (on, options) => {
       const isShown = first !== undefined && isOpen(item, id)
       const afterLine = first !== undefined && !isShown
       return (
-        // A disclosure: ▷ in its own column, and beside it the note's line, or, opened, the note whole, so the
-        // note starts where its line did. Tags follow the line; opened, they head the column.
-        <Box key={`todo-meta-${id}`} flexDirection="row" alignItems="flex-start">
-          {first !== undefined && (
-            // Pulled back on the desktop by its button inset, as every glyph button in the pane is.
-            <Box flexShrink={0} marginLeft={isTerminal ? 0 : DESKTOP_BUTTON_INSET}>
-              <Button key={`todo-notes-${id}`} label={isShown ? 'Hide notes' : 'Show notes'} plain dimColor onPress={toggleNotes(item, id)}>
-                {/* A space after: the gap from the text, and more to press in the terminal. */}
-                <Text size="caption">{`${triangle(isShown)} `}</Text>
-              </Button>
-            </Box>
-          )}
-          <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
-            {(afterLine || own.length > 0) && (
-              <Box flexDirection="row" alignItems="flex-start">
-                {afterLine && (
-                  // minWidth 0, so the line is cut at the pane's edge with its ellipsis, the tags kept.
-                  <Box flexShrink={1} minWidth={0}>
-                    <Text size="caption" dimColor wrap="truncate-end">
-                      {first}
-                    </Text>
-                  </Box>
-                )}
-                {own.length > 0 && (
-                  <Box
-                    key={`todo-tags-${id}`}
-                    flexDirection="row"
-                    gap={isTerminal ? 1 : 0}
-                    flexWrap="wrap"
-                    flexShrink={afterLine ? 0 : 1}
-                    // After the line, a gap; at the column's start on the desktop, pulled back by the button inset,
-                    // so a tag's # starts where the text beside or under it does.
-                    marginLeft={afterLine ? (isTerminal ? 1 : 'xs') : isTerminal ? 0 : DESKTOP_BUTTON_INSET}
-                  >
-                    {own.map(tag => tagButton(tag, `todo-tag-${id}-${tag}`))}
-                  </Box>
-                )}
+        <Box key={`todo-meta-${id}`} flexDirection="column">
+          {/* One line: ▷, the note's first line, the tags. Centred on the line, not top-aligned: a desktop button
+              pads its label, so plain text beside it sat higher than ▷ and the tags. */}
+          <Box flexDirection="row" alignItems="center">
+            {first !== undefined && (
+              // Pulled back on the desktop by its button inset, as every glyph button in the pane is.
+              <Box flexShrink={0} marginLeft={isTerminal ? 0 : DESKTOP_BUTTON_INSET}>
+                <Button key={`todo-notes-${id}`} label={isShown ? 'Hide notes' : 'Show notes'} plain dimColor onPress={toggleNotes(item, id)}>
+                  {/* A space after: the gap from the text, and more to press in the terminal. */}
+                  <Text size="caption">{`${triangle(isShown)} `}</Text>
+                </Button>
               </Box>
             )}
-            {isShown && <Markdown key={`todo-note-${id}`} text={notesMarkdown(item)} dimColor />}
+            {afterLine && (
+              // minWidth 0, so the line is cut at the pane's edge with its ellipsis, the tags kept.
+              <Box flexShrink={1} minWidth={0}>
+                <Text size="caption" dimColor wrap="truncate-end">
+                  {first}
+                </Text>
+              </Box>
+            )}
+            {own.length > 0 && (
+              <Box
+                key={`todo-tags-${id}`}
+                flexDirection="row"
+                gap={isTerminal ? 1 : 0}
+                flexWrap="wrap"
+                flexShrink={afterLine ? 0 : 1}
+                // After the line, a gap; after ▽ none; at the line's start on the desktop, pulled back by the
+                // button inset, so a tag's # starts in line with the title.
+                marginLeft={afterLine ? (isTerminal ? 1 : 'xs') : first !== undefined || isTerminal ? 0 : DESKTOP_BUTTON_INSET}
+              >
+                {own.map(tag => tagButton(tag, `todo-tag-${id}-${tag}`))}
+              </Box>
+            )}
           </Box>
+          {/* Opened, the note whole, under the line, in line with the title. */}
+          {isShown && <Markdown key={`todo-note-${id}`} text={notesMarkdown(item)} dimColor />}
         </Box>
       )
     }
