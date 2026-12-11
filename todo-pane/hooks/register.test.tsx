@@ -502,7 +502,14 @@ for (const surface of ['terminal', 'desktop'] as const) {
     // Headings stay, with their counts; done tasks show, Hide done or not, as a move steps past them.
     expect(await summaries(ui)).toEqual(['0/1', '1/2', '0/1'])
     expect(await ui.find({ key: 'todo-up-3' })).toBeTruthy()
-    // A heading's ▲▼ moves the whole group; Ungrouped, the items above the first heading, has none.
+    // Reordering tasks, headings have no arrows. Reordering groups, each is its heading alone, with ▲▼;
+    // Ungrouped, the items above the first heading, has none.
+    expect(await ui.find({ key: 'todo-group-up-A' })).toBeFalsy()
+    expect(((await ui.find({ key: 'todo-sort-tasks' })) as any)?.props.variant).toBe('primary')
+    await ui.press({ key: 'todo-sort-groups' })
+    expect(((await ui.find({ key: 'todo-sort-groups' })) as any)?.props.variant).toBe('primary')
+    expect(await ui.find({ key: 'todo-up-3' })).toBeFalsy()
+    expect(await summaries(ui)).toEqual(['0/1', '1/2', '0/1'])
     expect(await ui.find({ key: 'todo-group-up-Ungrouped' })).toBeFalsy()
     expect(((await ui.find({ key: 'todo-group-up-A' })) as any)?.props.dimColor).toBe(true)
     await ui.press({ key: 'todo-group-down-A' })
@@ -524,6 +531,76 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.unmount()
   })
 }
+
+test('terminal: reordering says the keys; the focus on a task, or a press on its ▲▼, selects it', async ($, on) => {
+  const files = new Map([[PATH, '## A\n- [ ] a1\n- [ ] a2\n\n## B\n- [ ] b1\n']])
+  fakeHost(on, files)
+  // The engine's own move of the ring, beneath the plugin's hook.
+  on('ui.focus', { plugin: '*' }, () => ({}))
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const tint = async (k: string) => ((await ui.find({ key: `todo-row-${k}` })) as any)?.props.backgroundColor
+  await choose(ui, 'todo-sort')
+  // The terminal hears ↑↓ in the pane itself (a ui.key hook, which a test can't raise): no key area.
+  expect((await ui.find({ type: 'Text', text: /^↑↓ select/ }))?.text).toBe('↑↓ select · Shift+↑↓ move · or ▲▼')
+  expect(await tint('1')).toBeUndefined()
+  // Tab landing on a task's ▲.
+  await $.ui.focus({ component: 'Pane', requestId: 'todo', plugin: 'todo-pane', element: 'todo-up-3', origin: { kind: 'person' } })
+  expect(await tint('3')).toBeTruthy()
+  await ui.press({ key: 'todo-down-1' })
+  expect(plain(files.get(PATH))).toBe('## A\n- [ ] a2\n- [ ] a1\n\n## B\n- [ ] b1\n')
+  expect(await tint('1')).toBeTruthy()
+  expect(await tint('3')).toBeUndefined()
+  // Done ends it, and the selection with it.
+  await ui.press({ key: 'todo-sort-done' })
+  await choose(ui, 'todo-sort')
+  expect(await tint('1')).toBeUndefined()
+  await ui.unmount()
+})
+
+test('desktop: the reorder bar’s key area takes ↑↓ to select and Shift+↑↓ to move, tasks or groups', async ($, on) => {
+  const files = new Map([[PATH, '## A\n- [ ] a1\n- [ ] a2\n\n## B\n- [ ] b1\n']])
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const key = (k: string, shift = false) => ui.key({ key: k, in: 'todo-sort-keys', ...(shift ? { shift: true as const } : {}) })
+  const tint = async (k: string) => ((await ui.find({ key: `todo-row-${k}` })) as any)?.props.backgroundColor
+  await choose(ui, 'todo-sort')
+  expect(await ui.find({ key: 'todo-sort-keys' })).toBeTruthy()
+  await key('down') // nothing selected: ↓ takes the first
+  expect(await tint('1')).toBeTruthy()
+  await key('down')
+  expect(await tint('1')).toBeUndefined()
+  expect(await tint('2')).toBeTruthy()
+  await key('down', true) // a2 into the top of B
+  expect(plain(files.get(PATH))).toBe('## A\n- [ ] a1\n\n## B\n- [ ] a2\n- [ ] b1\n')
+  expect(await tint('2')).toBeTruthy() // the selection goes with it
+  await key('up', true)
+  expect(plain(files.get(PATH))).toBe('## A\n- [ ] a1\n- [ ] a2\n\n## B\n- [ ] b1\n')
+  await key('up', true) // a2 above a1
+  await key('up', true) // at the top already: nothing changes
+  expect(plain(files.get(PATH))).toBe('## A\n- [ ] a2\n- [ ] a1\n\n## B\n- [ ] b1\n')
+  // Groups: each heading alone; ↑↓ select one, Shift+↑↓ move it.
+  await ui.press({ key: 'todo-sort-groups' })
+  expect(await ui.find({ key: 'todo-row-1' })).toBeFalsy()
+  await key('down')
+  await key('down', true)
+  expect(plain(files.get(PATH))).toBe('## B\n- [ ] b1\n\n## A\n- [ ] a2\n- [ ] a1\n')
+  // Not reordering, the keys do nothing.
+  await ui.press({ key: 'todo-sort-done' })
+  expect(await ui.find({ key: 'todo-sort-keys' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('desktop: with one group or none, Reorder is for tasks alone: no switch', async ($, on) => {
+  fakeHost(on, new Map([[PATH, '- [ ] one\n- [ ] two\n']]))
+  await $.session.start({ cwd: '/src/app', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await choose(ui, 'todo-sort')
+  expect(await ui.find({ key: 'todo-sort-groups' })).toBeFalsy()
+  expect(await ui.find({ key: 'todo-sort-keys' })).toBeTruthy()
+  await ui.unmount()
+})
 
 test('/todo mv @group <@other or >@other moves a whole group; Ungrouped stays first', async ($, on) => {
   const files = new Map([[PATH, '- [ ] loose\n\n## A\n- [ ] a1\n\n## B\nAbout B.\n\n- [ ] b1\n\n## C\n']])

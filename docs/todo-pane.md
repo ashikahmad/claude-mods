@@ -85,9 +85,13 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
   (`· todo 12 has a question` where one waits) and offers **Start next**, which starts the first open item.
 - **⋯** in the header holds what acts on the list as a whole: Reorder…, Expand notes, Hide done, Clear done…,
   Open file and Help & shortcuts. Each closes the menu.
-- **Reorder…** turns on reordering: a bar says so, ▲ ▼ move a task one place, and at a group's edge into the
-  next group (empty ones too). ▲ ▼ on a group's heading move the whole group; Ungrouped, the items above the
-  first heading, stays first. While reordering each task is one line: the NOW card, notes and tags are hidden,
+- **Reorder…** turns on reordering. Its bar chooses what moves, **Tasks** or **Groups** (with two groups or
+  more), and has **Done**. Tasks: ▲ ▼ move a task one place, and at a group's edge into the next group (empty
+  ones too). Groups: each group shows as its heading alone, with ▲ ▼ that move it whole; Ungrouped, the items
+  above the first heading, stays first. Keys: ↑ ↓ select a task or a group, Shift+↑ ↓ move it; a press on its
+  ▲ ▼, or the focus landing on its buttons, selects it too, and the selected one is tinted. The terminal hears
+  the keys in the pane; the desktop app only in a key area on the bar, once it is clicked (until Escape or a
+  click elsewhere). While reordering each task is one line: the NOW card, notes and tags are hidden,
   search and Help close, and done items show even with Hide done on, as a move steps past them. **Done** on the
   bar turns it off; so does opening search or Help.
 - **Hide done** hides done and skipped items; each group shows `✓ n done · show` in their place, which shows
@@ -147,8 +151,9 @@ description, in any case), so `/todo note 3 #ux` tags todo 3 without touching it
 - Help is a short panel with ✕ to close it, in the ⋯ menu's border; the full reference is `/todo help`.
 - Search is a panel too: a title row with ✕, and while anything narrows the list, how many match and
   Clear all (the field and every tag). The ✕ inside the field is gone. ⌕ and ⋯ fill in while open.
-- Reordering hides the NOW card, notes and tags, and closes search and Help; group headings get ▲ ▼ to move a
-  whole group, as `/todo mv @group <@other|>@other` does.
+- Reordering hides the NOW card, notes and tags, and closes search and Help. It moves Tasks or Groups (each group
+  folded to its heading), as `/todo mv @group <@other|>@other` does too. ↑ ↓ select and Shift+↑ ↓ move; on the
+  desktop in a key area on the bar.
 - Skipped shows ⊖ (it was ⊘): the circle the other states share, with the minus of `[-]`.
 
 ## From 0.11

@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { ClearScope, Collapsed, TodoItem, TodoState, TodoView } from '../types'
+import type { ClearScope, Collapsed, SortMode, TodoItem, TodoState, TodoView } from '../types'
 
 // A TODO list per folder, kept as markdown outside it:
 // <listsFolder>/<the session's start folder, each character but a letter or digit as "-">.md
@@ -30,6 +30,13 @@ const view = atom({ plugin: 'todo-pane', key: 'view' } as const, { groups: [], i
 })
 /** While on, each row shows ▲ ▼ in place of its other controls. */
 const isSorting = atom({ plugin: 'todo-pane', key: 'isSorting' } as const, false)
+/** What Reorder moves: tasks, or groups, each folded to its heading while so. */
+const sortMode = atom({ plugin: 'todo-pane', key: 'sortMode' } as const, 'tasks' as SortMode)
+/**
+ * What ↑↓ select while reordering and Shift+↑↓ move: `task:<row key>` or `group:<name>`; null for none.
+ * A press on its ▲ ▼, or the focus landing on its buttons, selects it too.
+ */
+const sortPick = atom({ plugin: 'todo-pane', key: 'sortPick' } as const, null as string | null)
 /** While on, done items fold into a "n done hidden" line per group. The file doesn't change. */
 const hideDone = atom({ plugin: 'todo-pane', key: 'hideDone' } as const, false)
 /** The Clear Done question while it is asked: the whole list, or one group. */
@@ -128,6 +135,9 @@ const NOTE_LINE_NUDGE = 0.24
  * The desktop's hover tint for a list row: grey at low alpha, so it reads on light and dark alike, and ties
  * a row's trailing ▶ ⋯ to its title across a wide pane. Square: a round border for corners added space.
  */
+/** The selected row while reordering: a tint stronger than the hover's on the desktop; a grey band in the terminal. */
+const PICKED_TINT = 'rgba(128,128,128,0.18)'
+const PICKED_TERMINAL = 'rgb(60,60,60)'
 const HOVER_TINT = 'rgba(128,128,128,0.08)'
 /** How many tags the search block offers to filter by. */
 const MAX_TAG_CHIPS = 16
@@ -1318,6 +1328,85 @@ function sections(current: TodoView): { title?: string; group?: string; rows: Ro
 }
 
 // -----------------------------------------------------------------------------
+// Reordering by key
+// -----------------------------------------------------------------------------
+
+/** What ↑↓ step through while reordering, in the order drawn: every task, or every group (Ungrouped stays). */
+function pickables(current: TodoView, mode: SortMode): string[] {
+  return mode === 'groups' && current.groups.length > 1
+    ? current.groups.map(group => `group:${group}`)
+    : sections(current).flatMap(section => section.rows.map(({ item, i }) => `task:${rowKey(item, i)}`))
+}
+
+/** The ▲ of what is selected: where the terminal's focus goes with the selection, so Enter acts on it. */
+const pickButton = (picked: string) =>
+  picked.startsWith('group:') ? `todo-group-up-${picked.slice(6)}` : `todo-up-${picked.slice(5)}`
+
+/** Moves the task drawn under row key `key` one place; at a group's edge, into the next. */
+async function moveTask($: EngineInterface, key: string, by: -1 | 1): Promise<string> {
+  const current = await read($, view)
+  const i = current.items.findIndex((item, n) => rowKey(item, n) === key)
+  if (i < 0) return ''
+  const item = current.items[i]!
+  const seen: Seen = { id: item.id, text: item.text, group: item.group }
+  const said = await change($, doc => {
+    const at = pick(doc, i, seen)
+    if (typeof at === 'string') return at
+    if (!moveBy(doc, at, by)) return 'Already at the edge.'
+  })
+  // At the edge, the dimmed arrow says it already.
+  return said === 'Already at the edge.' ? '' : said
+}
+
+/** Moves group `name` one place, its heading, intro and items with it. */
+async function moveGroupNamed($: EngineInterface, name: string, by: -1 | 1): Promise<string> {
+  const said = await change($, doc => {
+    if (!moveGroup(doc, doc.groups.indexOf(name), by)) return doc.groups.includes(name) ? 'Already at the edge.' : `No group "${name}".`
+  })
+  return said === 'Already at the edge.' ? '' : said
+}
+
+/**
+ * ↑ or ↓ while reordering: alone it selects the one above or below, with Shift it moves the selected one.
+ * False when it isn't reordering, so the key goes on as it would.
+ */
+async function sortKey($: EngineInterface, key: string, shift: boolean): Promise<boolean> {
+  if (key !== 'up' && key !== 'down') return false
+  const current = await read($, view)
+  if (!(await read($, isSorting)) || current.items.length < 2) return false
+  const order = pickables(current, await read($, sortMode))
+  if (order.length === 0) return false
+  const by = key === 'up' ? -1 : 1
+  const was = await read($, sortPick)
+  const at = was === null ? -1 : order.indexOf(was)
+  if (!shift || at < 0) {
+    // Nothing selected yet: ↓ takes the first, ↑ the last.
+    const picked = order[at < 0 ? (by < 0 ? order.length - 1 : 0) : Math.min(order.length - 1, Math.max(0, at + by))]!
+    await update($, sortPick, () => picked)
+    return true
+  }
+  const said = was!.startsWith('group:') ? await moveGroupNamed($, was!.slice(6), by) : await moveTask($, was!.slice(5), by)
+  if (said) await $.ui.toast(said)
+  return true
+}
+
+/** ↑ or ↓ in the pane, in the terminal: taken while reordering, the focus following the selection. */
+async function onArrow($: EngineInterface, e: { key: string; shift?: true }, next: (e: any) => Promise<any>): Promise<any> {
+  if (!(await sortKey($, e.key, e.shift === true))) return next(e)
+  const picked = await read($, sortPick)
+  if (picked) void $.ui.focus({ requestId: PANE, key: pickButton(picked) }).catch(() => undefined)
+  return {}
+}
+
+/** What a focused or pressed element selects while reordering: a task's glyph or ▲ ▼, a heading's ▲ ▼. */
+function pickOf(element: string | undefined): string | undefined {
+  const group = /^todo-group-(?:up|down)-(.+)$/.exec(element ?? '')
+  if (group) return `group:${group[1]}`
+  const task = /^todo-(?:up-|down-)?(\d+|n\d+)$/.exec(element ?? '')
+  return task ? `task:${task[1]}` : undefined
+}
+
+// -----------------------------------------------------------------------------
 // Hooks
 // -----------------------------------------------------------------------------
 
@@ -1391,6 +1480,23 @@ export const register: Register = (on, options) => {
     }
   })
 
+  // Reordering by key in the terminal: ↑↓ select, Shift+↑↓ move. Taken only while reordering; the focus
+  // follows the selection, so Enter presses its ▲.
+  on('ui.key', { component: 'Pane', requestId: PANE, key: 'up' }, onArrow)
+  on('ui.key', { component: 'Pane', requestId: PANE, key: 'down' }, onArrow)
+  // Tab, a click or the arrows landing on a task's or a heading's buttons select it.
+  on('ui.focus', { requestId: PANE }, async ($, e, next) => {
+    const picked = pickOf(e.element)
+    if (picked && (await read($, isSorting))) await update($, sortPick, () => picked)
+    return next(e)
+  })
+  // The desktop's key area: it hears the keys once clicked and posts each arrow here.
+  on('ui.message', { element: 'todo-sort-keys' }, async ($, e) => {
+    const data = e.data as { key?: unknown; shift?: unknown } | null
+    if (data && typeof data.key === 'string') await sortKey($, data.key, data.shift === true)
+    return {}
+  })
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     // Focus is a prop, so taking it redraws: one look at the file then, for an edit made elsewhere.
     // After this draw, not during it: a draw may read state but not write it.
@@ -1400,6 +1506,8 @@ export const register: Register = (on, options) => {
     const { Box, Text, Button, Input, Progress, Markdown } = elements
     // The terminal's table lists Svg too, but draws none there.
     const Svg = e.surface !== 'terminal' && 'Svg' in elements ? elements.Svg : undefined
+    // The desktop's region for keys while reordering; the terminal hears them in the pane itself.
+    const Client = e.surface === 'desktop' && 'Client' in elements ? elements.Client : undefined
     const isTerminal = e.surface === 'terminal'
     const current = await read($, view)
     const total = current.items.length
@@ -1485,17 +1593,29 @@ export const register: Register = (on, options) => {
       const willSort = !(await read($, isSorting))
       await update($, isSorting, () => willSort)
       await update($, clearing, () => null)
+      await update($, sortPick, () => null)
+      await update($, sortMode, () => 'tasks')
       if (!willSort) return
       await update($, isSearchOpen, () => false)
       await update($, isHelpOpen, () => false)
     }
-    const stopSorting = async () => void (await update($, isSorting, () => false))
+    const stopSorting = async () => {
+      await update($, isSorting, () => false)
+      await update($, sortPick, () => null)
+    }
+    /** A press on a heading's ▲ ▼: selects the group and moves it. */
     const moveGroupBy = (name: string, by: -1 | 1) => async () => {
-      const said = await change($, doc => {
-        if (!moveGroup(doc, doc.groups.indexOf(name), by)) return doc.groups.includes(name) ? 'Already at the edge.' : `No group "${name}".`
-      })
-      // At the edge, the dimmed arrow says it already.
-      if (said !== 'Already at the edge.') await say(said)
+      await update($, sortPick, () => `group:${name}`)
+      await say(await moveGroupNamed($, name, by))
+    }
+    const mode = await read($, sortMode)
+    const picked = await read($, sortPick)
+    // Groups move only with two or more; otherwise Reorder is for tasks alone.
+    const canSortGroups = current.groups.length > 1
+    const sortsGroups = sorting && canSortGroups && mode === 'groups'
+    const setMode = (to: SortMode) => async () => {
+      await update($, sortMode, () => to)
+      await update($, sortPick, () => null)
     }
     const hiding = await read($, hideDone)
     const asking = await read($, clearing)
@@ -1543,16 +1663,12 @@ export const register: Register = (on, options) => {
       await $.fs.write(kept.path, kept.before)
       await refresh($, true)
     }
+    /** A press on a task's ▲ ▼: selects it and moves it. */
     const move = (i: number, by: -1 | 1) => {
-      const seen = seenAt(i)
+      const key = rowKey(current.items[i]!, i)
       return async () => {
-        const said = await change($, doc => {
-          const at = pick(doc, i, seen)
-          if (typeof at === 'string') return at
-          if (!moveBy(doc, at, by)) return 'Already at the edge.'
-        })
-        // At the edge, the dimmed arrow says it already.
-        if (said !== 'Already at the edge.') await say(said)
+        await update($, sortPick, () => `task:${key}`)
+        await say(await moveTask($, key, by))
       }
     }
     const toggleTag = (tag: string) => async () => {
@@ -1561,6 +1677,10 @@ export const register: Register = (on, options) => {
     // Hover reveals ▶ and ⋯ only in the desktop app. VS Code ignores hover and mobile has none, so there,
     // as in the terminal, ⋯ stays on every row and Start is one of the actions it opens.
     const canHover = e.surface === 'desktop'
+    /** A ▲ or ▼: two cells in the terminal, its space before it part of the button; the selected one's bold, in the accent. */
+    const arrow = (glyph: string, isPicked: boolean) => (
+      <Text color={isPicked && isTerminal ? 'claude' : undefined} bold={isPicked && isTerminal}>{isTerminal ? ` ${glyph}` : glyph}</Text>
+    )
     const mark = (state: TodoState) => GLYPH[state]
     const open = new Set(await read($, expanded))
     const isOpen = (item: TodoItem, id: string) => open.has(noteKey(item, id === 'now'))
@@ -2037,13 +2157,38 @@ export const register: Register = (on, options) => {
           </Box>
         )}
 
-        {/* Reordering: what the arrows do, and Done to stop. */}
+        {/* Reordering: what moves (tasks, or groups folded to their headings), the keys, and Done to stop. */}
         {sorting && (
-          <Box key="todo-sort-bar" flexDirection="row" justifyContent="space-between" alignItems="center" gap="sm">
-            <Text size="caption" dimColor>Reordering · ▲▼ moves a task, or a group from its heading</Text>
-            <Button key="todo-sort-done" variant="primary" onPress={toggleSort}>
-              Done
-            </Button>
+          <Box key="todo-sort-bar" flexDirection="column" gap={isTerminal ? 0 : 'xs'}>
+            <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap="sm">
+              <Box flexDirection="row" alignItems="center" columnGap={isTerminal ? 1 : 'xs'} flexWrap="wrap">
+                <Text size="caption" dimColor>Reorder</Text>
+                {canSortGroups ? (
+                  [
+                    <Button key="todo-sort-tasks" label="Reorder tasks" variant={sortsGroups ? undefined : 'primary'} onPress={setMode('tasks')}>
+                      Tasks
+                    </Button>,
+                    <Button key="todo-sort-groups" label="Reorder groups" variant={sortsGroups ? 'primary' : undefined} onPress={setMode('groups')}>
+                      Groups
+                    </Button>,
+                  ]
+                ) : (
+                  <Text size="caption" dimColor>tasks</Text>
+                )}
+              </Box>
+              <Button key="todo-sort-done" variant="primary" onPress={toggleSort}>
+                Done
+              </Button>
+            </Box>
+            {/* The keys: the terminal hears them in the pane; the desktop's pane only in a region drawn for it,
+                which takes them once clicked. */}
+            {Client ? (
+              <Client key="todo-sort-keys" module="./sort-keys.tsx" props={{ what: sortsGroups ? 'group' : 'task' }} width="100%" />
+            ) : (
+              <Text key="todo-sort-hint" size="caption" dimColor>
+                {isTerminal ? '↑↓ select · Shift+↑↓ move · or ▲▼' : '▲▼ move'}
+              </Text>
+            )}
           </Box>
         )}
 
@@ -2153,13 +2298,22 @@ export const register: Register = (on, options) => {
           const hidden = shown.length - visible.length
           // Search and sorting open every group while on: a match or a move is never out of sight.
           const canFold = section.group !== undefined && !isFiltering && !sorting
-          const isFolded = canFold && folded.has(section.group!)
+          // Reordering groups, each is its heading alone: a move is one line, easy to follow. The folds kept stay.
+          const isFolded = (canFold && folded.has(section.group!)) || (sortsGroups && section.title !== undefined)
+          const isHeadPicked = sortsGroups && picked === `group:${section.group}`
           return (
             // A line above each group in the terminal; on the desktop a step, to part it from the one above.
             <Box key={`todo-group-${section.group === LOOSE ? 'ungrouped' : section.title ?? ''}`} flexDirection="column" marginTop={isTerminal ? 1 : at > 0 ? 'sm' : 0}>
               {section.title !== undefined && (
                 <Box key={`${headKey}-block`} flexDirection="column" marginBottom={isFolded || isTerminal ? 0 : 'xs'}>
-                  <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap="sm" key={headKey}>
+                  <Box
+                    flexDirection="row"
+                    justifyContent="space-between"
+                    alignItems="center"
+                    gap="sm"
+                    key={headKey}
+                    {...(isHeadPicked ? { backgroundColor: isTerminal ? PICKED_TERMINAL : PICKED_TINT } : {})}
+                  >
                     <Box flexDirection="row" alignItems="flex-start" flexShrink={1} minWidth={0}>
                       {/* The triangle alone is the button: a Button draws on one line, a long title wraps.
                           Pulled back on the desktop, so it lines up with the glyphs below. */}
@@ -2192,13 +2346,13 @@ export const register: Register = (on, options) => {
                         {groupCount(section.rows, shown)}
                       </Text>
                       {/* Reordering: the whole group moves, in line with the rows' arrows. Ungrouped stays first. */}
-                      {sorting && section.group !== LOOSE && (
+                      {sortsGroups && section.group !== LOOSE && (
                         <Box flexDirection="row" gap={isTerminal ? 0 : 'xs'} flexShrink={0}>
-                          <Button key={`todo-group-up-${section.title}`} label="Move group up" plain dimColor={current.groups.indexOf(section.group!) === 0} onPress={moveGroupBy(section.group!, -1)}>
-                            {isTerminal ? ' ▲' : '▲'}
+                          <Button key={`todo-group-up-${section.title}`} label="Move group up" plain dimColor={!isHeadPicked && current.groups.indexOf(section.group!) === 0} onPress={moveGroupBy(section.group!, -1)}>
+                            {arrow('▲', isHeadPicked)}
                           </Button>
-                          <Button key={`todo-group-down-${section.title}`} label="Move group down" plain dimColor={current.groups.indexOf(section.group!) === current.groups.length - 1} onPress={moveGroupBy(section.group!, 1)}>
-                            {isTerminal ? ' ▼' : '▼'}
+                          <Button key={`todo-group-down-${section.title}`} label="Move group down" plain dimColor={!isHeadPicked && current.groups.indexOf(section.group!) === current.groups.length - 1} onPress={moveGroupBy(section.group!, 1)}>
+                            {arrow('▼', isHeadPicked)}
                           </Button>
                         </Box>
                       )}
@@ -2222,6 +2376,7 @@ export const register: Register = (on, options) => {
                 // The current item also shows in the NOW card; here it keeps its place, in the accent colour.
                 const isNow = item.state === '*'
                 const isBarOpen = !sorting && openRow === key
+                const isPicked = sorting && !sortsGroups && picked === `task:${key}`
                 return (
                   // Two columns, then the trailing controls: the glyph, then the text, whose wrapped lines stay clear of it.
                   // On the desktop the row tints under the pointer, tying ▶ ⋯ at its end to its title on a wide pane.
@@ -2229,7 +2384,7 @@ export const register: Register = (on, options) => {
                     key={`todo-row-${key}`}
                     flexDirection="column"
                     marginTop={!isTerminal && n > 0 ? 'xs' : 0}
-                    {...(canHover ? { hover: { backgroundColor: HOVER_TINT } } : {})}
+                    {...(isPicked ? { backgroundColor: isTerminal ? PICKED_TERMINAL : PICKED_TINT } : canHover ? { hover: { backgroundColor: HOVER_TINT } } : {})}
                   >
                     <Box flexDirection="row" alignItems="flex-start">
                       {/* The glyph's button pulled back by the desktop's inset, in line with the text above. */}
@@ -2252,11 +2407,11 @@ export const register: Register = (on, options) => {
                       {sorting && (
                         // In the terminal each arrow is two cells, its space before it part of the button, as ⋯ is.
                         <Box flexDirection="row" gap={isTerminal ? 0 : 'xs'} flexShrink={0}>
-                          <Button key={`todo-up-${key}`} label="Move up" plain dimColor={i === 0} onPress={move(i, -1)}>
-                            {isTerminal ? ' ▲' : '▲'}
+                          <Button key={`todo-up-${key}`} label="Move up" plain dimColor={!isPicked && i === 0} onPress={move(i, -1)}>
+                            {arrow('▲', isPicked)}
                           </Button>
-                          <Button key={`todo-down-${key}`} label="Move down" plain dimColor={i === total - 1} onPress={move(i, 1)}>
-                            {isTerminal ? ' ▼' : '▼'}
+                          <Button key={`todo-down-${key}`} label="Move down" plain dimColor={!isPicked && i === total - 1} onPress={move(i, 1)}>
+                            {arrow('▼', isPicked)}
                           </Button>
                         </Box>
                       )}
@@ -2323,7 +2478,9 @@ export const register: Register = (on, options) => {
           <Text size="caption" dimColor>
             {`NOTE: ${
               sorting
-                ? '▲ ▼ on a task moves it, into the next group at an edge; on a heading, the whole group.'
+                ? sortsGroups
+                  ? 'Groups show as their headings while reordering them; Ungrouped stays first.'
+                  : '▲ ▼ move a task one place, into the next group at an edge.'
                 : canHover
                 ? 'Click a checkbox to tick/reset it. Hover a task for ▶ (Start) or ⋯ (More).'
                 : 'Click a checkbox to tick/reset it. ⋯ (More) on a task for its actions; / to search.'
