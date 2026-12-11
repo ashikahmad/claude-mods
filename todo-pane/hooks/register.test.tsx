@@ -991,6 +991,16 @@ for (const surface of ['terminal', 'desktop'] as const) {
     // In the filter row: ✕ after it; bold in the terminal, outlined on the desktop.
     expect((await ui.find({ key: 'todo-filter-ui' }))?.text).toBe('#ui ✕')
     expect(!!(await ui.find({ key: 'todo-filter-ui-chip' }))).toBe(surface === 'desktop')
+    // Chosen: blue and bold in the terminal, a blue outline on the desktop. The others: light grey, uncoloured.
+    const chosen = (await ui.find({ key: 'todo-filter-ui' })) as any
+    expect(chosen?.props.dimColor).toBe(false)
+    if (surface === 'terminal') expect(JSON.stringify(chosen)).toContain('"color":"ide"')
+    else expect(((await ui.find({ key: 'todo-filter-ui-chip' })) as any)?.props.borderColor).toBe('suggestion')
+    const other = (await ui.find({ key: 'todo-offer-desktop' })) as any
+    expect(other?.props.dimColor).toBe(true)
+    expect(JSON.stringify(other)).not.toContain('"color":"ide"')
+    // Under the task the tags keep their colour in the terminal.
+    expect(JSON.stringify(await ui.find({ key: 'todo-tag-1-desktop' }))).toContain(surface === 'terminal' ? '"color":"ide"' : '#desktop')
     await ui.unmount()
   })
 }

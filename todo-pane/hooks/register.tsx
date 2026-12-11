@@ -1525,17 +1525,21 @@ export const register: Register = (on, options) => {
      * strength under the pointer. In the filter row an active tag ends in ✕, as a press removes it, and on
      * the desktop a thin border marks it.
      */
-    const tagButton = (tag: string, key: string, isActive = false) => {
+    const tagButton = (tag: string, key: string, isActive = false, isInFilter = false) => {
+      // In the filter row a tag not chosen is light grey and a chosen one blue and bold, so the choice stands
+      // out; under a task every tag is blue in the terminal.
+      const isQuiet = isInFilter ? !isActive : !isTerminal
       const button = (
-        <Button key={key} plain dimColor={!isTerminal && !isActive} onPress={toggleTag(tag)}>
-          <Text size="caption" color={isTerminal ? TAG_COLOR : undefined} bold={isTerminal && isActive}>
+        <Button key={key} plain dimColor={isQuiet} onPress={toggleTag(tag)}>
+          <Text size="caption" color={isTerminal && !(isInFilter && !isActive) ? TAG_COLOR : undefined} bold={isTerminal && isActive}>
             {isActive ? `#${tag} ✕` : `#${tag}`}
           </Text>
         </Button>
       )
       if (isTerminal || !isActive) return button
       return (
-        <Box key={`${key}-chip`} borderStyle="single" paddingX={0} paddingY={0} flexShrink={0}>
+        // Outlined in the accent blue: the desktop's button takes no text colour, so the border marks the choice.
+        <Box key={`${key}-chip`} borderStyle="single" borderColor="suggestion" paddingX={0} paddingY={0} flexShrink={0}>
           {button}
         </Box>
       )
@@ -1855,7 +1859,7 @@ export const register: Register = (on, options) => {
                 alignItems="center"
               >
                 <Text size="caption" dimColor>Filter:</Text>
-                {offered.map(tag => tagButton(tag, tags.includes(tag) ? `todo-filter-${tag}` : `todo-offer-${tag}`, tags.includes(tag)))}
+                {offered.map(tag => tagButton(tag, tags.includes(tag) ? `todo-filter-${tag}` : `todo-offer-${tag}`, tags.includes(tag), true))}
               </Box>
             )}
           </Box>
