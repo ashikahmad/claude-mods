@@ -128,7 +128,16 @@ const NOTE_LINE_NUDGE = 0.24
  * The desktop's hover tint for a ⋯ menu entry and a list row: grey at low alpha, so it reads on light and
  * dark alike, and ties a row's trailing ▶ ⋯ (or an entry's hint) to its text across a wide pane.
  */
-const HOVER_TINT = 'rgba(128,128,128,0.14)'
+const HOVER_TINT = 'rgba(128,128,128,0.08)'
+/**
+ * The desktop's hover on a menu entry or a row: a round border, clear until hovered, gives the tint rounded
+ * corners (a hover restyles a border but adds none), the border tinted with it so it reads as one shape.
+ */
+const HOVER_BOX = {
+  borderStyle: 'round',
+  borderColor: 'transparent',
+  hover: { backgroundColor: HOVER_TINT, borderColor: HOVER_TINT },
+} as const
 /** How many tags the search block offers to filter by. */
 const MAX_TAG_CHIPS = 16
 
@@ -1703,7 +1712,7 @@ export const register: Register = (on, options) => {
         justifyContent="space-between"
         alignItems="center"
         gap="sm"
-        {...(canHover ? { hover: { backgroundColor: HOVER_TINT } } : {})}
+        {...(canHover ? HOVER_BOX : {})}
       >
         <Button key={key} plain onPress={fromMenu(onPress)}>
           {label}
@@ -1755,7 +1764,8 @@ export const register: Register = (on, options) => {
             {closed > 0 && menuRow('todo-hide', 'Hide done', async () => void (await update($, hideDone, was => !was)), hiding ? '✓' : undefined, hiding ? 'success' : undefined)}
             {closed > 0 && menuRow('todo-clear', 'Clear done…', ask({}), String(closed))}
             {/* What acts on the list, then what is about the file and the pane. */}
-            <Box key="todo-menu-sep" marginTop={isTerminal ? 0 : 'xs'} marginBottom={isTerminal ? 0 : 'xs'}>
+            // A column at full width, so the desktop's rule spans the menu, as the progress bar spans the pane.
+            <Box key="todo-menu-sep" flexDirection="column" width="100%" marginTop={isTerminal ? 0 : 'xs'} marginBottom={isTerminal ? 0 : 'xs'}>
               {rule('todo-menu-rule')}
             </Box>
             {menuRow('todo-open', 'Open file', async () => void (await runCommand($, 'open')), '↗')}
@@ -2021,7 +2031,7 @@ export const register: Register = (on, options) => {
                     key={`todo-row-${key}`}
                     flexDirection="column"
                     marginTop={!isTerminal && n > 0 ? 'xs' : 0}
-                    {...(canHover ? { hover: { backgroundColor: HOVER_TINT } } : {})}
+                    {...(canHover ? HOVER_BOX : {})}
                   >
                     <Box flexDirection="row" alignItems="flex-start">
                       {/* The glyph's button pulled back by the desktop's inset, in line with the text above. */}
