@@ -56,12 +56,12 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
   shows as a bold line, a table as its text, an image as its link; the file keeps what was written. Titles
   stay plain text: links go in the notes. **Expand notes**, in ⋯, opens every one in the list (**Collapse
   notes** folds them), up to a size the pane can draw at once; the NOW card keeps its own.
-- The header shows the folder and how many items are open, then **⌕** and **⋯**, and the progress bar with
-  `n of m done` on one line under it.
+- The header shows the folder and how many items are open, then **⌕** and **⋯** (in the terminal, the
+  buttons `[ 🔎 ]` and `[ Options ]`), and the progress bar with `n of m done` on one line under it.
 - **⌕** (or `/` while the pane has the keyboard) opens a search field under the header. It matches titles and
   notes (tags included), in any case. Under the field, **Filter:** offers the list's tags; pressing one, there
-  or on a row, filters the list by it, and more tags narrow it further. An active tag ends in ✕ (bold in the
-  terminal, outlined in the desktop app): tap it to remove it. ✕ beside the field clears the typed text.
+  or on a row, filters the list by it, and more tags narrow it further. The others are grey; an active tag
+  ends in ✕ (blue and bold in the terminal, outlined in blue in the desktop app): tap it to remove it. ✕ beside the field clears the typed text.
   While the field shows, ⌕ stays selected; pressing it again closes the field and ends the search and the
   filter with it. Each group's count says how many of its items match (`3 of 8`), or `No match`. Typing an
   id, as `12` or `^12`, finds that item too. Ids stay as they are, so `/todo done 7` means the same item
@@ -151,6 +151,9 @@ description, in any case), so `/todo note 3 #ux` tags todo 3 without touching it
 - Groups show their count at the right with a rule under the title; the longer summary line is gone.
 - New: Undo after Clear done, Start next when nothing is current, the list's tags offered under the search field,
   and `/` for search while the pane has the keyboard.
+- In the terminal the header has buttons, `[ 🔎 ]` and `[ Options ]`; a row's ○ and ⋯ are two cells to press.
+- In the desktop app a row tints under the pointer, and the ⋯ menu sits under ⋯, as wide as its entries.
+- A `NOTE:` line under the list says how to act on a row.
 
 ## From 0.10
 
