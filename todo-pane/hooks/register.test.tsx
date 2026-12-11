@@ -429,8 +429,13 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const menu = JSON.stringify(await ui.find({ key: 'todo-menu-block' }))
     expect(menu.indexOf('"todo-menu-sep"')).toBeGreaterThan(menu.indexOf('"todo-clear"'))
     expect(menu.indexOf('"todo-menu-sep"')).toBeLessThan(menu.indexOf('"todo-open"'))
-    // On the desktop the menu hugs its entries under ⋯; in the terminal it spans the pane.
-    expect(((await ui.find({ key: 'todo-menu-block' })) as any)?.props.alignSelf).toBe(surface === 'desktop' ? 'flex-end' : undefined)
+    // The menu hugs its entries under ⋯; the terminal's is sized in cells, its rule as wide as its longest entry.
+    const block = (await ui.find({ key: 'todo-menu-block' })) as any
+    expect(block?.props.alignSelf).toBe('flex-end')
+    if (surface === 'terminal') {
+      expect(block?.props.width).toBe('Help & shortcuts ✓'.length + 4)
+      expect(menu).toContain(JSON.stringify('─'.repeat('Help & shortcuts ✓'.length)))
+    }
     // A JSX comment written as // among children would be drawn as text.
     expect(JSON.stringify(ui.tree ?? (await ui.find({ key: 'todo-menu-block' })))).not.toContain('// ')
     // The tint on hover is the surface's to draw: a test's tree carries no hover props, reveals' included.
@@ -1329,8 +1334,8 @@ test('[?] is a question: its own glyph, open, exclusive with current; NOW says w
   expect(asked.text).toBe('Question: todo 3 “Three”')
   expect(plain(files.get(PATH))).toBe('## Work\n\n- [/] One\n- [ ] Two\n- [?] Three\n')
   expect((await ui.find({ type: 'Text', text: /^Nothing in progress/ }))?.text).toBe('Nothing in progress · todo 3 has a question')
-  // The question's title says so, beside its id.
-  expect((await ui.find({ type: 'Text', text: /^Three/ }))?.text).toBe('Three question ^3')
+  // Its glyph alone marks it: no word after the title.
+  expect((await ui.find({ type: 'Text', text: /^Three/ }))?.text).toBe('Three ^3')
   // Start next makes the first open item current: One, half-done, above Two.
   await ui.press({ key: 'todo-start-next' })
   expect(plain(files.get(PATH))).toBe('## Work\n\n- [*] One\n- [ ] Two\n- [?] Three\n')

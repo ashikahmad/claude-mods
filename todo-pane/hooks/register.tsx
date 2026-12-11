@@ -1696,6 +1696,12 @@ export const register: Register = (on, options) => {
     const allTags = [...new Set(current.items.flatMap(tagsOf))]
     const offered = [...tags, ...allTags.filter(tag => !tags.includes(tag))].slice(0, MAX_TAG_CHIPS)
     /** A ⋯ menu row: the entry, then a dim hint or mark at its trailing edge. */
+    // The terminal menu's inner width, in cells: its longest entry, label, gap and hint. Every label it can show.
+    const menuColumns = Math.max(
+      ...[sorting ? 'Stop reordering ▲▼' : 'Reorder… ▲▼', 'Collapse notes', 'Hide done ✓', `Clear done… ${closed}`, 'Open file ↗', 'Help & shortcuts ✓'].map(
+        label => label.length,
+      ),
+    )
     const menuRow = (key: string, label: string, onPress: () => Promise<unknown>, hint?: string, hintColor?: 'success') => (
       <Box
         key={`${key}-row`}
@@ -1748,8 +1754,9 @@ export const register: Register = (on, options) => {
         {/* ⋯: what acts on the list as a whole, in place under the header. Its border, the help's, the Clear question's
             and a row's strip are dim in the terminal only: dimmed, a desktop's border all but vanishes on a dark theme. */}
         {isMenuShown && current.path && (
-          // On the desktop the menu is as wide as its entries and sits under ⋯, so a hint stays near its label.
-          <Box key="todo-menu-block" alignSelf={isTerminal ? undefined : 'flex-end'} flexDirection="column" borderStyle="round" borderDimColor={isTerminal} borderColor={isTerminal ? undefined : MENU_BORDER} paddingX={1}>
+          // As wide as its entries and under ⋯, so a hint stays near its label. The terminal sizes it in cells,
+          // so its rule fits it whole, with no ellipsis.
+          <Box key="todo-menu-block" alignSelf="flex-end" width={isTerminal ? menuColumns + 4 : undefined} flexDirection="column" borderStyle="round" borderDimColor={isTerminal} borderColor={isTerminal ? undefined : MENU_BORDER} paddingX={1}>
             {total > 1 && !isFiltering && menuRow('todo-sort', sorting ? 'Stop reordering' : 'Reorder…', toggleSort, '▲▼')}
             {allKeys.length > 0 && menuRow('todo-expand', isAllOpen ? 'Collapse notes' : 'Expand notes', toggleAll)}
             {closed > 0 && menuRow('todo-hide', 'Hide done', async () => void (await update($, hideDone, was => !was)), hiding ? '✓' : undefined, hiding ? 'success' : undefined)}
@@ -1757,7 +1764,13 @@ export const register: Register = (on, options) => {
             {/* What acts on the list, then what is about the file and the pane. */}
             {/* A column at full width, so the desktop's rule spans the menu, as the progress bar spans the pane. */}
             <Box key="todo-menu-sep" flexDirection="column" width="100%" marginTop={isTerminal ? 0 : 'xs'} marginBottom={isTerminal ? 0 : 'xs'}>
-              {rule('todo-menu-rule')}
+              {isTerminal ? (
+                <Text key="todo-menu-rule" dimColor>
+                  {'─'.repeat(menuColumns)}
+                </Text>
+              ) : (
+                rule('todo-menu-rule')
+              )}
             </Box>
             {menuRow('todo-open', 'Open file', async () => void (await runCommand($, 'open')), '↗')}
             {menuRow('todo-help', 'Help & shortcuts', async () => void (await update($, isHelpOpen, was => !was)), showsHelp ? '✓' : undefined, showsHelp ? 'success' : undefined)}
@@ -2029,14 +2042,14 @@ export const register: Register = (on, options) => {
                       {/* Two cells in the terminal; three on the desktop, whose native button pads its label and clips it in less. */}
                       <Box width={isTerminal ? 2 : 3} flexShrink={0} marginLeft={isTerminal ? 0 : DESKTOP_BUTTON_INSET}>
                         <Button key={`todo-${key}`} plain dimColor={isDone && item.state !== 'x'} onPress={set(i, state => TICK[state])}>
-                          <Text color={GLYPH_COLOR[item.state]}>{GLYPH[item.state]}</Text>
+                          {/* In the terminal the space after is part of the button, so the glyph is two cells to press. */}
+                          <Text color={GLYPH_COLOR[item.state]}>{isTerminal ? `${GLYPH[item.state]} ` : GLYPH[item.state]}</Text>
                         </Button>
                       </Box>
                       {/* minWidth 0: else a one-line description holds the column at its full length. */}
                       <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="column">
                         <Text dimColor={isDone} color={isNow ? 'claude' : undefined} weight={isNow ? 'semibold' : undefined} bold={isTerminal && isNow}>
                           {isSkipped ? <Text strikethrough>{shownTitle(item.text)}</Text> : shownTitle(item.text)}
-                          {item.state === '?' && <Text size="caption" color="warning" weight="regular" bold={false}>{' question'}</Text>}
                           <Text size="caption" dimColor tabular weight="regular" bold={false}>{idTag(item)}</Text>
                         </Text>
                         {metaLine(item, key)}
@@ -2066,7 +2079,8 @@ export const register: Register = (on, options) => {
                             </Button>
                           )}
                           <Button key={`todo-more-${key}`} label="More" plain dimColor={!isBarOpen} onPress={setToolbar(isBarOpen ? null : key)}>
-                            <Text bold={isTerminal && isBarOpen}>⋯</Text>
+                            {/* In the terminal the space before is part of the button, two cells to press. */}
+                            <Text bold={isTerminal && isBarOpen}>{isTerminal ? ' ⋯' : '⋯'}</Text>
                           </Button>
                         </Box>
                       )}

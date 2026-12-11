@@ -75,8 +75,8 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
   stays on every row, and Start is in its strip. The `/todo` commands set states too: a state's character
   works as its command (`/todo x 12`, `/todo ? 12`, `/todo * 12`, `/todo / 12`, `/todo - 12`, `/todo o 12`
   for to do), on several items at once (`/todo x 3 7 9`).
-- Skipped (`[-]`) shows ⊘ with its title crossed out, and leaves the progress count. A question (`[?]`) shows
-  `question` after its title; it is open: it counts with what is left, and Hide done and Clear done leave it.
+- Skipped (`[-]`) shows ⊘ with its title crossed out, and leaves the progress count. A question (`[?]`) is marked
+  by its ? glyph alone; it is open: it counts with what is left, and Hide done and Clear done leave it.
   The current item (`[*]`) keeps its place in the list in the accent colour, and shows in the NOW card at the
   top, with its group beside NOW (as `NOW · Release`), its id, and **Done**. Starting an item makes the one
   that was current half-done. Current and question are exclusive: starting a question makes it current;
