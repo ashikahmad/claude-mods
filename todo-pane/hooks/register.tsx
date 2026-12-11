@@ -1216,6 +1216,21 @@ function allNotes(item: TodoItem, withBlanks = false): string[] {
   return lines.map(line => (line.trim() === '' ? '' : line.slice(indent).trimEnd()))
 }
 
+/**
+ * A title as the pane draws it: the tags that end it dropped, as its tag buttons show them. A tag inside the
+ * sentence stays, as part of what it says. The file, search and commands keep the title as written.
+ */
+function shownTitle(text: string): string {
+  const run = /(\s+#[A-Za-z][\w-]*)+\s*$/.exec(text)
+  if (!run) return text
+  const cut = text.slice(0, run.index)
+  // "on #ios", "and #ios": the sentence ends in its tag, so it stays.
+  if (cut.trim() === '' || CONNECTIVE.test(cut)) return text
+  return cut
+}
+/** A last word that leads into what follows: a title ending in it reads on into its tags. */
+const CONNECTIVE = /(^|\s)(and|or|&|for|in|on|at|to|of|with|from|by|via|the|a|an|vs\.?)$/i
+
 /** Names an item across moves: its id, or its group and its text while it has none. */
 const noteKey = (item: TodoItem, isCard: boolean) =>
   `${isCard ? 'now' : 'list'}\u0000${item.id ?? `${item.group ?? ''}\u0000${item.text}`}`
@@ -1635,7 +1650,7 @@ export const register: Register = (on, options) => {
           {current.error && <Text color="error">{current.error}</Text>}
           {nowItem ? (
             <Text weight="semibold" color="claude">
-              {`${mark('*')} ${nowItem.text}`}
+              {`${mark('*')} ${shownTitle(nowItem.text)}`}
               <Text dimColor tabular weight="regular">{idTag(nowItem)}</Text>
             </Text>
           ) : (
@@ -1643,7 +1658,7 @@ export const register: Register = (on, options) => {
           )}
           {upNext && (
             <Text size="caption" dimColor wrap="truncate-end">
-              Next: {upNext.text}
+              Next: {shownTitle(upNext.text)}
             </Text>
           )}
           {progress}
@@ -1867,7 +1882,7 @@ export const register: Register = (on, options) => {
               </Box>
             </Box>
             <Text weight="semibold" bold={isTerminal}>
-              {nowItem.text}
+              {shownTitle(nowItem.text)}
               <Text size="caption" dimColor tabular weight="regular" bold={false}>{idTag(nowItem)}</Text>
             </Text>
             {metaLine(nowItem, 'now')}
@@ -1984,7 +1999,7 @@ export const register: Register = (on, options) => {
                       {/* minWidth 0: else a one-line description holds the column at its full length. */}
                       <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="column">
                         <Text dimColor={isDone} color={isNow ? 'claude' : undefined} weight={isNow ? 'semibold' : undefined} bold={isTerminal && isNow}>
-                          {isSkipped ? <Text strikethrough>{item.text}</Text> : item.text}
+                          {isSkipped ? <Text strikethrough>{shownTitle(item.text)}</Text> : shownTitle(item.text)}
                           {item.state === '?' && <Text size="caption" color="warning" weight="regular" bold={false}>{' question'}</Text>}
                           <Text size="caption" dimColor tabular weight="regular" bold={false}>{idTag(item)}</Text>
                         </Text>

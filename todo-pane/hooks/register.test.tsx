@@ -720,7 +720,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
 
     const ui = await $.ui.mount({ ...PANE, surface })
-    // The title reads as written, its tags plain: the only #bug drawn on its own is its button's.
+    // A tag inside the sentence stays in the title, plain: the only #bug drawn on its own is its button's.
     expect((await ui.find({ type: 'Text', text: /branch switching/ }))?.text).toBe('Fix the branch switching #bug and #ios ^1')
     expect(await ui.findAll({ type: 'Text', text: /^#bug$/ })).toHaveLength(1)
     // The row's text column may shrink below its one-line description, so the title wraps.
@@ -792,7 +792,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     // Two tags: an item must have both.
     await ui.press({ key: 'todo-tag-1-bug' })
     expect(await ui.find({ type: 'Text', text: /Write docs/ })).toBeFalsy()
-    expect((await ui.find({ type: 'Text', text: /Fix login/ }))?.text).toBe('Fix login #bug #ios ^1')
+    expect((await ui.find({ type: 'Text', text: /Fix login/ }))?.text).toBe('Fix login ^1')
     // A tag in the filter row ends in ✕, and a tap there removes it; a row's tag has no ✕.
     expect((await ui.find({ key: 'todo-filter-bug' }))?.text).toBe('#bug ✕')
     // In the terminal, two cells between tags.
@@ -810,7 +810,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.press({ key: 'todo-search-open' })
     expect(await ui.find({ key: 'todo-search-clear' })).toBeFalsy() // ✕ only while there is text
     await ui.input({ key: 'todo-search-0', text: 'POLISH', kind: 'change' })
-    expect((await ui.find({ type: 'Text', text: /Polish/ }))?.text).toBe('Polish #bug ^3')
+    expect((await ui.find({ type: 'Text', text: /Polish/ }))?.text).toBe('Polish ^3')
     expect(await ui.find({ type: 'Text', text: /Fix login/ })).toBeFalsy()
     await ui.input({ key: 'todo-search-0', text: 'setup', kind: 'change' })
     expect((await ui.find({ type: 'Text', text: /Write docs/ }))?.text).toBe('Write docs ^2')
@@ -946,6 +946,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
 
     const ui = await $.ui.mount({ ...PANE, surface })
+    // Tags that end a title are dropped from it, as the buttons show them; the file keeps them.
+    expect((await ui.find({ type: 'Text', text: /^Tags/ }))?.text).toBe('Tags ^1')
+    expect(files.get(PATH)).toContain('- [ ] Tags #ui #desktop #terminal #tag ^1')
     for (const tag of ['ui', 'desktop', 'terminal', 'tag']) {
       const texts = (await ui.findAll({ type: 'Text', text: new RegExp(`^#${tag}$`) })) as any[]
       expect(texts.length).toBe(1) // on its button only

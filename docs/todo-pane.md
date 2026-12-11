@@ -45,8 +45,10 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
 - ▽ before a group's title folds the group to its title (▷ opens it again). Folds are
   kept per list, across sessions, in the mod's own store; the file doesn't change. Searching, filtering
   and sorting open every group while on.
-- `#tag` anywhere in an item's title or notes tags it (`#123` and text in backticks don't). Tags stay in the
-  text as written, uncoloured, and show as buttons after the note's line under the title: dim in the desktop
+- `#tag` anywhere in an item's title or notes tags it (`#123` and text in backticks don't). Tags that end a
+  title are left out of the title as drawn (`Fix login #bug` shows `Fix login`), unless the sentence leads into
+  them (`Test on #ios`); other tags stay in the text, uncoloured. The file keeps them all. Each tag shows as a
+  button after the note's line under the title: dim in the desktop
   app (which draws a button's label uncoloured), blue `#tag` in the terminal, where blue means a tag.
 - An item's notes show as one line under it, as plain text, cut to fit, with ▷ at its start: pressing it shows
   them all as markdown (▽ folds them again), in the list and in the NOW card alike: inline formatting, links
@@ -141,6 +143,7 @@ description, in any case), so `/todo note 3 #ux` tags todo 3 without touching it
 
 - Glyphs in place of emoji: ○ ▶ ◐ ? ✓ ⊘, one cell wide, so they line up on every surface.
 - The id moved after the title, `Fix login ^12`, where it reads as an id and not a count.
+- Tags that end a title are drawn only as its tag buttons, not twice.
 - The add field moved to the top. Sort, Expand All, Hide Done, Clear Done, Open File and Help moved into the
   header's ⋯ menu, under their new names: Reorder…, Expand notes, Hide done, Clear done…, Open file, Help & shortcuts.
 - Row actions: ▶ and ⋯ on hover in the desktop app; ⋯ on every row elsewhere, so the terminal has row actions
