@@ -564,7 +564,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await ui.find({ type: 'Text', text: /^second/ })).toBeFalsy()
 
     // The toggle starts the description's line, a space after it; the title's line has none.
-    expect((await ui.find({ key: 'todo-notes-1' }))?.text).toBe(surface === 'desktop' ? '▷\u00a0\u00a0' : '▷ ')
+    expect((await ui.find({ key: 'todo-notes-1' }))?.text).toBe('▷ ')
     const boxes = (await ui.findAll({ type: 'Box' })) as any[]
     const around = boxes
       .map(box => JSON.stringify(box))
@@ -596,8 +596,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await choose(ui, 'todo-expand')
     expect(await notesOpen(ui, 'second')).toBe(1)
     expect(await notesOpen(ui, 'more now')).toBe(1)
-    for (const key of ['todo-notes-1', 'todo-notes-3']) expect((await ui.find({ key }))?.text).toBe(surface === 'desktop' ? '▽\u00a0\u00a0' : '▽ ')
-    expect((await ui.find({ key: 'todo-notes-now' }))?.text).toBe(surface === 'desktop' ? '▷\u00a0\u00a0' : '▷ ')
+    for (const key of ['todo-notes-1', 'todo-notes-3']) expect((await ui.find({ key }))?.text).toBe('▽ ')
+    expect((await ui.find({ key: 'todo-notes-now' }))?.text).toBe('▷ ')
     await ui.press({ key: 'todo-menu' })
     expect((await ui.find({ key: 'todo-expand' }))?.text).toBe('Collapse notes')
     await ui.press({ key: 'todo-menu' })
@@ -605,7 +605,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await choose(ui, 'todo-expand')
     expect(await notesOpen(ui, 'second')).toBe(0)
     expect(await notesOpen(ui, 'more now')).toBe(1)
-    for (const key of ['todo-notes-1', 'todo-notes-3']) expect((await ui.find({ key }))?.text).toBe(surface === 'desktop' ? '▷\u00a0\u00a0' : '▷ ')
+    for (const key of ['todo-notes-1', 'todo-notes-3']) expect((await ui.find({ key }))?.text).toBe('▷ ')
     // Opening a description leaves the file as it was.
     expect(plain(files.get(PATH))).toBe('- [ ] One\n  first line\n  second line\n    - a sub-point\n- [ ] Two\n- [*] Three\n  now note\n  more now\n')
     await ui.unmount()
@@ -1231,11 +1231,11 @@ for (const surface of ['terminal', 'desktop'] as const) {
     })
     await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect((await ui.find({ key: 'todo-fold-0' }))?.text).toBe(surface === 'desktop' ? '▽\u00a0\u00a0' : '▽ ')
+    expect((await ui.find({ key: 'todo-fold-0' }))?.text).toBe('▽ ')
     expect(await ui.find({ type: 'Text', text: /cherry/ })).toBeTruthy()
 
     await ui.press({ key: 'todo-fold-0' })
-    expect((await ui.find({ key: 'todo-fold-0' }))?.text).toBe(surface === 'desktop' ? '▷\u00a0\u00a0' : '▷ ')
+    expect((await ui.find({ key: 'todo-fold-0' }))?.text).toBe('▷ ')
     expect(await ui.find({ type: 'Text', text: /cherry/ })).toBeFalsy()
     expect((await summaries(ui))[0]).toBe('2/4')
     // Kept per list file; the file itself doesn't change.

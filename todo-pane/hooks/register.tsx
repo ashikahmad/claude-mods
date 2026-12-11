@@ -1550,12 +1550,6 @@ export const register: Register = (on, options) => {
     /** Outlined triangles: light enough at body size, and they sit centred on the line. */
     const triangle = (isDown: boolean) => (isDown ? '▽' : '▷')
     /**
-     * A triangle as a button's label, a gap after it. The desktop seems to centre a label narrower than its
-     * button's least width, which set ▷ about a cell right of the title, where a tag, wider, starts in line:
-     * two no-break spaces (a plain one is dropped there) make it wide enough to start at the edge as a tag does.
-     */
-    const toggleLabel = (glyph: string) => (isTerminal ? `${glyph} ` : `${glyph}\u00a0\u00a0`)
-    /**
      * The line under a title: ▷ and the description's first line cut short, then the item's tags. Toggled
      * open, ▽ and the tags, the description whole under it. The toggle is its own button, never the title
      * or the description: a Button draws on one line.
@@ -1575,7 +1569,7 @@ export const register: Register = (on, options) => {
             <Box flexShrink={0} marginLeft={isTerminal ? 0 : DESKTOP_BUTTON_INSET}>
               <Button key={`todo-notes-${id}`} label={isShown ? 'Hide notes' : 'Show notes'} plain dimColor onPress={toggleNotes(item, id)}>
                 {/* A space after: the gap from the text, and more to press in the terminal. */}
-                <Text size="caption">{toggleLabel(triangle(isShown))}</Text>
+                <Text size="caption">{`${triangle(isShown)} `}</Text>
               </Button>
             </Box>
           )}
@@ -1967,7 +1961,7 @@ export const register: Register = (on, options) => {
                         {canFold ? (
                           <Button key={`todo-fold-${place}`} label={isFolded ? 'Unfold group' : 'Fold group'} plain dimColor onPress={fold(section.group!, !isFolded)}>
                             {/* A space after: the gap from the title, and more to press in the terminal. */}
-                            <Text>{toggleLabel(triangle(!isFolded))}</Text>
+                            <Text>{`${triangle(!isFolded)} `}</Text>
                           </Button>
                         ) : (
                           // Held open: the same triangle, still, so the title doesn't move.
