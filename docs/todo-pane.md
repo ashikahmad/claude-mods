@@ -146,7 +146,7 @@ the heading and its intro; `rm @-` is `clear @-`), `/todo clear [@group] [keep <
 first that contains it, in any case; `@-` is Ungrouped, and a bare `@` is refused. `note` leaves out a `#tag` the item has already (in its title or
 description, in any case), so `/todo note 3 #ux` tags todo 3 without touching its title.
 
-## From 0.12.0
+## From 0.12
 
 - Help is a short panel with ✕ to close it, in the ⋯ menu's border; the full reference is `/todo help`.
 - Search is a panel too: a title row with ✕, and while anything narrows the list, how many match and
