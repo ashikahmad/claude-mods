@@ -2161,8 +2161,8 @@ export const register: Register = (on, options) => {
               sorting
                 ? '▲ ▼ move a task; at a group’s edge it moves into the next group'
                 : canHover
-                ? 'Click a circle to tick/reset it. Hover a task for ▶ (Start) or ⋯ (More).'
-                : 'Click a circle to tick/reset it. ⋯ (More) on a task for its actions; / to search.'
+                ? 'Click a checkbox to tick/reset it. Hover a task for ▶ (Start) or ⋯ (More).'
+                : 'Click a checkbox to tick/reset it. ⋯ (More) on a task for its actions; / to search.'
             }`}
           </Text>
         </Box>

@@ -1693,7 +1693,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     // Headed NOTE:, a line of space above it.
     expect(((await ui.find({ key: 'todo-note-line' })) as any)?.props.marginTop).toBe(surface === 'desktop' ? 'sm' : 1)
     expect((await ui.find({ type: 'Text', text: /^NOTE: / }))?.text).toBe(
-      surface === 'desktop' ? 'NOTE: Click a circle to tick/reset it. Hover a task for ▶ (Start) or ⋯ (More).' : 'NOTE: Click a circle to tick/reset it. ⋯ (More) on a task for its actions; / to search.',
+      surface === 'desktop' ? 'NOTE: Click a checkbox to tick/reset it. Hover a task for ▶ (Start) or ⋯ (More).' : 'NOTE: Click a checkbox to tick/reset it. ⋯ (More) on a task for its actions; / to search.',
     )
     expect(await ui.find({ type: 'Text', text: /^\?  \[/ })).toBeFalsy()
     await choose(ui, 'todo-help')
