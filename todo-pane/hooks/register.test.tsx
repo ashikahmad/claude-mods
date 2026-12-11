@@ -16,10 +16,15 @@ const PANE = {
   },
 } as const
 
-/** The muted summary under each group's title, in order. */
-const SUMMARY = /^(Empty|No match here|\d+\/\d+ done|\d+ of \d+ match|\d+ (skipped|half-done|questions?|done hidden))/
+/** The muted count beside each group's title, in order. */
 async function summaries(ui: any): Promise<string[]> {
-  return ((await ui.findAll({ type: 'Text', text: SUMMARY })) as any[]).map(t => t.text)
+  return ((await ui.findAll({ type: 'Text', text: /^(Empty|No match|\d+\/\d+|\d+ of \d+|\d+ skipped)$/ })) as any[]).map(t => t.text)
+}
+
+/** Presses an entry of the header's ⋯ menu: the menu opens, the entry runs, the menu closes. */
+async function choose(ui: any, key: string) {
+  await ui.press({ key: 'todo-menu' })
+  await ui.press({ key })
 }
 
 /** How many open notes, each one Markdown block, hold `text`. */
@@ -167,7 +172,7 @@ test('the pane lists the items, and a press on a box ticks it and unticks it', a
   await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: /One/ }))?.text).toBe('1 One')
+  expect((await ui.find({ type: 'Text', text: /One/ }))?.text).toBe('One ^1')
   await ui.press({ key: 'todo-1' })
   expect(plain(files.get(PATH))).toBe('- [x] One\n- [x] Two\n')
   await ui.press({ key: 'todo-2' })
@@ -216,7 +221,7 @@ test('after /clear empties the state, the next look shows the unchanged file aga
   expect(isCleared).toBe(false)
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: /One/ }))?.text).toBe('1 One')
+  expect((await ui.find({ type: 'Text', text: /One/ }))?.text).toBe('One ^1')
   await ui.unmount()
 })
 
@@ -280,9 +285,9 @@ test('the pane shows each group with its done count', async ($, on) => {
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await ui.find({ type: 'Text', text: /^Alpha/ }))?.text).toBe('Alpha')
   // The count sits in the muted line under each title.
-  expect((await summaries(ui))[0]).toBe('1/2 done')
-  expect((await summaries(ui))[1]).toBe('0/1 done')
-  expect((await ui.find({ type: 'Text', text: /B1/ }))?.text).toBe('3 B1')
+  expect((await summaries(ui))[0]).toBe('1/2')
+  expect((await summaries(ui))[1]).toBe('0/1')
+  expect((await ui.find({ type: 'Text', text: /B1/ }))?.text).toBe('B1 ^3')
   await ui.unmount()
 })
 
@@ -292,7 +297,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
 
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect((await ui.find({ type: 'Text', text: /^TODO: / }))?.text).toBe('TODO: app')
+    expect((await ui.find({ type: 'Text', text: /^TODO: / }))?.text).toBe('TODO: app · 1 open')
     await ui.unmount()
   })
 }
@@ -310,10 +315,10 @@ for (const surface of ['terminal', 'desktop'] as const) {
     if (surface === 'desktop') expect(await ui.find({ type: 'Svg' })).toBeTruthy()
     // The terminal's bar is one line of text, not the surface's taller Progress.
     if (surface === 'terminal') expect(await ui.find({ type: 'Progress' })).toBeFalsy()
-    // The terminal labels the field Add; the desktop draws a field of its own.
+    // The terminal labels the field Add Task; the desktop draws a field of its own.
     const field = (await ui.find({ key: 'todo-add-0' })) as any
-    expect(field?.props.label).toBe(surface === 'terminal' ? 'Add' : undefined)
-    expect(field?.props.placeholder).toBe('[@group] New task')
+    expect(field?.props.label).toBe(surface === 'terminal' ? 'Add Task' : undefined)
+    expect(field?.props.placeholder).toBe('@group New task #tag')
     // A new item lands ungrouped, above the first heading; @group files it.
     await ui.input({ key: 'todo-add-0', text: 'A2' })
     expect(plain(files.get(PATH))).toBe('- [ ] A2\n\n## Alpha\n- [x] A1\n')
@@ -331,7 +336,7 @@ test('desktop widget: a glance at the current and next item, no buttons', async 
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, placement: 'widget' } })
   // The current item carries its number, as the list and the /todo commands give it.
-  expect((await ui.find({ type: 'Text', text: /Now/ }))?.text).toBe('▶️ 2 Now')
+  expect((await ui.find({ type: 'Text', text: /Now/ }))?.text).toBe('▶ Now ^2')
   expect((await ui.find({ type: 'Text', text: /^Next/ }))?.text).toBe('Next: Later')
   expect(await ui.find({ type: 'Button' })).toBeFalsy()
   await ui.unmount()
@@ -355,37 +360,38 @@ test('desktop: ⋯ opens a row toolbar that makes an item current, the NOW card 
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect((await ui.find({ type: 'Text', text: /^why/ }))?.text).toBe('why it matters')
-  // The box shows its emoji, not a label in its place.
-  expect((await ui.find({ key: 'todo-2' }))?.text).toBe('⬜')
-  // ⋯ on every row, hidden until hovered; no toolbar until it is pressed.
-  expect((await ui.find({ key: 'todo-more-1' }))?.props.label).toBe('More')
+  // The box shows its glyph, not a label in its place.
+  expect((await ui.find({ key: 'todo-2' }))?.text).toBe('○')
+  // ▶ and ⋯ on every row, hidden until hovered; no strip until ⋯ is pressed.
+  const more = (await ui.find({ key: 'todo-more-1' })) as any
+  expect(more?.props.label).toBe('More')
+  expect(await ui.find({ key: 'todo-start-1' })).toBeTruthy()
   expect(await ui.find({ key: 'todo-bar-1' })).toBeFalsy()
+  // ▶ on hover makes it current in one press.
+  await ui.press({ key: 'todo-start-2' })
+  expect(plain(files.get(PATH))).toBe('- [ ] One\n  why it matters\n- [*] Two\n')
+  await $.command.run({ command: 'todo', args: 'reset 2' })
   await ui.press({ key: 'todo-more-1' })
-  // Every state, the item's own dimmed, then ✎ Edit and ✕.
-  const bar = ((await ui.findAll({ type: 'Button' })) as any[]).filter(b => String(b.key).startsWith('todo-bar-1-') || b.key === 'todo-edit-1' || b.key === 'todo-bar-close-1')
-  expect(bar.map(b => b.text)).toEqual(['▶️ Start', '⏸️ Half', '❓ Ask', '✅ Done', '⏭️ Skip', '✎ Edit', '✕'])
-  // The item's own state shows, dimmed, but can't be pressed.
+  // Every state but the item's own, then ✎ Edit.
+  const bar = ((await ui.findAll({ type: 'Button' })) as any[]).filter(b => String(b.key).startsWith('todo-bar-1-') || b.key === 'todo-edit-1')
+  expect(bar.map(b => b.text)).toEqual(['▶ Start', '◐ Half', '? Ask', '✓ Done', '⊘ Skip', '✎ Edit'])
   expect(await ui.find({ key: 'todo-bar-1-reset' })).toBeFalsy()
-  expect((await ui.find({ type: 'Text', text: '⬜ Reset' }))?.props.dimColor).toBe(true)
-  // A state closes the toolbar.
+  // A state closes the strip.
   await ui.press({ key: 'todo-bar-1-start' })
   expect(plain(files.get(PATH))).toBe('- [*] One\n  why it matters\n- [ ] Two\n')
   expect(await ui.find({ key: 'todo-bar-1' })).toBeFalsy()
-  // One toolbar at a time: ⋯ on another row moves it there. Another made current: the old one goes half-done.
+  // One strip at a time: ⋯ on another row moves it there. Another made current: the old one goes half-done.
   await ui.press({ key: 'todo-more-1' })
   await ui.press({ key: 'todo-more-2' })
   expect(await ui.find({ key: 'todo-bar-1' })).toBeFalsy()
   await ui.press({ key: 'todo-bar-2-start' })
   expect(plain(files.get(PATH))).toBe('- [/] One\n  why it matters\n- [*] Two\n')
-  // ✕ closes it with nothing changed.
+  // ⋯ again closes it with nothing changed; while open, ⋯ stays drawn (not hover-only) and ▶ goes.
   await ui.press({ key: 'todo-more-1' })
-  await ui.press({ key: 'todo-bar-close-1' })
-  expect(await ui.find({ key: 'todo-bar-1' })).toBeFalsy()
-  // While it is open, ⋯ is gone: ✕ stands in its place.
-  await ui.press({ key: 'todo-more-1' })
-  expect(await ui.find({ key: 'todo-more-1' })).toBeFalsy()
   expect((await ui.find({ key: 'todo-bar-1' }) as any)?.props.borderStyle).toBe('single')
-  await ui.press({ key: 'todo-bar-close-1' })
+  expect(await ui.find({ key: 'todo-start-1' })).toBeFalsy()
+  await ui.press({ key: 'todo-more-1' })
+  expect(await ui.find({ key: 'todo-bar-1' })).toBeFalsy()
   await ui.press({ key: 'todo-more-1' })
   await ui.press({ key: 'todo-bar-1-start' })
   await ui.press({ key: 'todo-now-done' })
@@ -395,16 +401,56 @@ test('desktop: ⋯ opens a row toolbar that makes an item current, the NOW card 
   await ui.unmount()
 })
 
-test('terminal: no ⋯ and no toolbar', async ($, on) => {
+test('terminal: ⋯ stays on every row, Start is in its strip, and no ▶ of its own', async ($, on) => {
   const files = new Map([[PATH, '- [ ] One\n']])
   fakeHost(on, files)
   await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await ui.find({ key: 'todo-more-1' })).toBeFalsy()
-  expect(await ui.find({ key: 'todo-edit-1' })).toBeFalsy()
-  // No descriptions, no Expand All.
+  expect(await ui.find({ key: 'todo-start-1' })).toBeFalsy()
+  await ui.press({ key: 'todo-more-1' })
+  // No border in the terminal: the strip is indented under the row.
+  expect((await ui.find({ key: 'todo-bar-1' }) as any)?.props.borderStyle).toBeUndefined()
+  await ui.press({ key: 'todo-bar-1-start' })
+  expect(plain(files.get(PATH))).toBe('- [*] One\n')
+  // No descriptions: no Expand notes in the menu.
+  await ui.press({ key: 'todo-menu' })
   expect(await ui.find({ key: 'todo-expand' })).toBeFalsy()
+  expect(await ui.find({ key: 'todo-open' })).toBeTruthy()
+  await ui.unmount()
+})
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface}: the ⋯ menu has a rule above Open file`, async ($, on) => {
+    fakeHost(on, new Map([[PATH, '- [ ] One\n- [x] Two\n']]))
+    await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await ui.press({ key: 'todo-menu' })
+    const menu = JSON.stringify(await ui.find({ key: 'todo-menu-block' }))
+    expect(menu.indexOf('"todo-menu-sep"')).toBeGreaterThan(menu.indexOf('"todo-clear"'))
+    expect(menu.indexOf('"todo-menu-sep"')).toBeLessThan(menu.indexOf('"todo-open"'))
+    // The menu hugs its entries under ⋯; the terminal's is sized in cells, its rule as wide as its longest entry.
+    const block = (await ui.find({ key: 'todo-menu-block' })) as any
+    expect(block?.props.alignSelf).toBe('flex-end')
+    if (surface === 'terminal') {
+      expect(block?.props.width).toBe('Help & shortcuts ✓'.length + 4)
+      expect(menu).toContain(JSON.stringify('─'.repeat('Help & shortcuts ✓'.length)))
+    }
+    // A JSX comment written as // among children would be drawn as text.
+    expect(JSON.stringify(ui.tree ?? (await ui.find({ key: 'todo-menu-block' })))).not.toContain('// ')
+    // The tint on hover is the surface's to draw: a test's tree carries no hover props, reveals' included.
+    await ui.unmount()
+  })
+}
+
+test('vscode: like the terminal, ⋯ stays on every row, with no hover reveal', async ($, on) => {
+  const files = new Map([[PATH, '- [ ] One\n']])
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'vscode', isInteractive: true })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect(await ui.find({ key: 'todo-start-1' })).toBeFalsy()
+  expect(await ui.find({ key: 'todo-more-1' })).toBeTruthy()
   await ui.unmount()
 })
 
@@ -416,7 +462,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
     const ui = await $.ui.mount({ ...PANE, surface })
     expect(await ui.find({ key: 'todo-up-1' })).toBeFalsy()
-    await ui.press({ key: 'todo-sort' })
+    await choose(ui, 'todo-sort')
     expect(await ui.find({ key: 'todo-add-0' })).toBeFalsy()
 
     // The arrows are keyed by id, so a1's stay its own as it moves.
@@ -429,7 +475,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.press({ key: 'todo-up-2' }) // already at the top: nothing changes
     expect(plain(files.get(PATH))).toBe('## A\n- [ ] a2\n\n## B\n- [ ] a1\n\n## C\n- [ ] b1\n')
 
-    await ui.press({ key: 'todo-sort' })
+    await choose(ui, 'todo-sort')
     expect(await ui.find({ key: 'todo-up-1' })).toBeFalsy()
     await ui.unmount()
   })
@@ -458,30 +504,62 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
 
     const ui = await $.ui.mount({ ...PANE, surface })
-    await ui.press({ key: 'todo-hide' })
-    expect((await summaries(ui))[0]).toBe('6/7 done · 6 done hidden')
+    await choose(ui, 'todo-hide')
+    expect((await summaries(ui))[0]).toBe('6/7')
     expect(await ui.find({ type: 'Text', text: /d1/ })).toBeFalsy()
-    await ui.press({ key: 'todo-hide' })
-    expect(await ui.find({ type: 'Text', text: /done hidden/ })).toBeFalsy()
+    // The fold line says how many, and shows them again.
+    expect((await ui.find({ key: 'todo-show-done-0' }))?.text).toBe('✓ 6 done · show')
+    await ui.press({ key: 'todo-show-done-0' })
+    expect(await ui.find({ type: 'Text', text: /d1/ })).toBeTruthy()
+    expect(await ui.find({ key: 'todo-show-done-0' })).toBeFalsy()
 
     // Nothing goes until an answer.
-    await ui.press({ key: 'todo-clear' })
+    await choose(ui, 'todo-clear')
     expect(plain(files.get(PATH))).toBe(lines.join('\n') + '\n')
     await ui.press({ key: 'todo-clear-cancel' })
     expect(await ui.find({ key: 'todo-clear-all' })).toBeFalsy()
 
-    await ui.press({ key: 'todo-clear' })
+    await choose(ui, 'todo-clear')
     await ui.press({ key: 'todo-clear-keep' })
     expect(plain(files.get(PATH))).toBe('## A\n- [x] d2\n- [x] d3\n- [x] d4\n- [x] d5\n- [x] d6\n- [ ] open\n')
-    await ui.press({ key: 'todo-clear' })
+    await choose(ui, 'todo-clear')
     // Five or fewer: only All and Cancel.
     expect(await ui.find({ key: 'todo-clear-keep' })).toBeFalsy()
     await ui.press({ key: 'todo-clear-all' })
     expect(plain(files.get(PATH))).toBe('## A\n- [ ] open\n')
+    await ui.press({ key: 'todo-menu' })
     expect(await ui.find({ key: 'todo-clear' })).toBeFalsy()
+    await ui.press({ key: 'todo-menu' })
+    // Undo puts back what the clear took, the file as it was.
+    expect((await ui.find({ type: 'Text', text: /^Cleared/ }))?.text).toBe('Cleared 5 done items')
+    await ui.press({ key: 'todo-undo' })
+    expect(plain(files.get(PATH))).toBe('## A\n- [x] d2\n- [x] d3\n- [x] d4\n- [x] d5\n- [x] d6\n- [ ] open\n')
+    expect(await ui.find({ key: 'todo-undo' })).toBeFalsy()
     await ui.unmount()
   })
 }
+
+test('Undo after Clear Done puts nothing back once the list changed since', async ($, on) => {
+  const files = new Map([[PATH, '- [x] a\n- [ ] b\n']])
+  const toasts: string[] = []
+  on('ui.toast', (_: any, e: any) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await choose(ui, 'todo-clear')
+  await ui.press({ key: 'todo-clear-all' })
+  expect(plain(files.get(PATH))).toBe('- [ ] b\n')
+  await $.command.run({ command: 'todo', args: 'add c' })
+  await ui.press({ key: 'todo-undo' })
+  expect(plain(files.get(PATH))).toBe('- [ ] b\n- [ ] c\n')
+  expect(toasts.some(text => /changed after the clear/.test(text))).toBe(true)
+  expect(await ui.find({ key: 'todo-undo' })).toBeFalsy()
+  await ui.unmount()
+})
 
 test('desktop: a group heading clears only its own done items', async ($, on) => {
   const files = new Map([[PATH, '## A\n- [x] a1\n- [ ] a2\n\n## B\n- [x] b1\n']])
@@ -490,7 +568,7 @@ test('desktop: a group heading clears only its own done items', async ($, on) =>
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await ui.press({ key: 'todo-clear-group-A' })
-  expect((await ui.find({ type: 'Text', text: /^Clear 1 done in A/ }))?.text).toBe('Clear 1 done in A? This can’t be undone.')
+  expect((await ui.find({ type: 'Text', text: /^Clear 1 done item in A/ }))?.text).toBe('Clear 1 done item in A?')
   await ui.press({ key: 'todo-clear-all' })
   expect(plain(files.get(PATH))).toBe('## A\n- [ ] a2\n\n## B\n- [x] b1\n')
   await ui.unmount()
@@ -532,18 +610,22 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await notesOpen(ui, 'more now')).toBe(1)
     await ui.press({ key: 'todo-notes-3' })
     expect(await notesOpen(ui, 'more now')).toBe(2)
-    // Expand All opens the list's descriptions, and each row's ▷ turns to ▽; Collapse All folds them.
+    // Expand notes (in ⋯) opens the list's descriptions, and each row's ▷ turns to ▽; Collapse notes folds them.
     // The NOW card keeps its own.
     await ui.press({ key: 'todo-notes-now' }) // the card closed again
-    expect((await ui.find({ key: 'todo-expand' }))?.text).toMatch(/Expand All$/)
-    await ui.press({ key: 'todo-expand' })
+    await ui.press({ key: 'todo-menu' })
+    expect((await ui.find({ key: 'todo-expand' }))?.text).toBe('Expand notes')
+    await ui.press({ key: 'todo-menu' })
+    await choose(ui, 'todo-expand')
     expect(await notesOpen(ui, 'second')).toBe(1)
     expect(await notesOpen(ui, 'more now')).toBe(1)
     for (const key of ['todo-notes-1', 'todo-notes-3']) expect((await ui.find({ key }))?.text).toBe('▽ ')
     expect((await ui.find({ key: 'todo-notes-now' }))?.text).toBe('▷ ')
-    expect((await ui.find({ key: 'todo-expand' }))?.text).toMatch(/Collapse All$/)
+    await ui.press({ key: 'todo-menu' })
+    expect((await ui.find({ key: 'todo-expand' }))?.text).toBe('Collapse notes')
+    await ui.press({ key: 'todo-menu' })
     await ui.press({ key: 'todo-notes-now' }) // the card open
-    await ui.press({ key: 'todo-expand' })
+    await choose(ui, 'todo-expand')
     expect(await notesOpen(ui, 'second')).toBe(0)
     expect(await notesOpen(ui, 'more now')).toBe(1)
     for (const key of ['todo-notes-1', 'todo-notes-3']) expect((await ui.find({ key }))?.text).toBe('▷ ')
@@ -568,13 +650,14 @@ test('the engine watches the list and its folder from the start; a change is rea
   await clock.advance(60_000)
   expect(await ui.find({ type: 'Text', text: /Two/ })).toBeFalsy()
   await $.classic.FileChanged({ file_path: PATH, event: 'change' })
-  expect((await ui.find({ type: 'Text', text: /Two/ }))?.text).toBe('· Two')
+  expect((await ui.find({ type: 'Text', text: /Two/ }))?.text).toBe('Two ^·')
 
   files.set(PATH, '- [ ] One\n- [ ] Two\n- [ ] Three\n')
   await $.classic.Stop({ stop_hook_active: false })
-  expect((await ui.find({ type: 'Text', text: /Three/ }))?.text).toBe('3 Three')
+  expect((await ui.find({ type: 'Text', text: /Three/ }))?.text).toBe('Three ^3')
 
-  // Watched, so there is no refresh button: the header has Open File alone.
+  // Watched, so there is no refresh button: ⋯ has Open file, no refresh.
+  await ui.press({ key: 'todo-menu' })
   expect(await ui.find({ key: 'todo-refresh' })).toBeFalsy()
   expect(await ui.find({ key: 'todo-open' })).toBeTruthy()
   await ui.unmount()
@@ -592,12 +675,12 @@ test('loaded after the session started, nothing is watched: it looks every 2 s w
   await clock.advance(1_000)
   expect(await ui.find({ type: 'Text', text: /Two/ })).toBeFalsy()
   await clock.advance(1_000)
-  expect((await ui.find({ type: 'Text', text: /Two/ }))?.text).toBe('· Two')
+  expect((await ui.find({ type: 'Text', text: /Two/ }))?.text).toBe('Two ^·')
 
   // A list moved in from elsewhere shows the same way.
   files.set(PATH, '- [ ] One\n- [ ] Two\n- [ ] Moved in\n')
   await clock.advance(2_000)
-  expect((await ui.find({ type: 'Text', text: /Moved in/ }))?.text).toBe('· Moved in')
+  expect((await ui.find({ type: 'Text', text: /Moved in/ }))?.text).toBe('Moved in ^·')
 
   // No look while the pane is closed: the file isn't touched.
   panes.isOpen = false
@@ -606,7 +689,7 @@ test('loaded after the session started, nothing is watched: it looks every 2 s w
   expect(await ui.find({ type: 'Text', text: /Closed meanwhile/ })).toBeFalsy()
   panes.isOpen = true
   await clock.advance(2_000)
-  expect((await ui.find({ type: 'Text', text: /Closed meanwhile/ }))?.text).toBe('· Closed meanwhile')
+  expect((await ui.find({ type: 'Text', text: /Closed meanwhile/ }))?.text).toBe('Closed meanwhile ^·')
   await ui.unmount()
 })
 
@@ -624,7 +707,7 @@ test('once a session starts with the watch, the timed look stops', async ($, on)
   expect(counts.stat).toBe(before)
   expect(await ui.find({ type: 'Text', text: /Two/ })).toBeFalsy()
   await $.classic.FileChanged({ file_path: PATH, event: 'change' })
-  expect((await ui.find({ type: 'Text', text: /Two/ }))?.text).toBe('· Two')
+  expect((await ui.find({ type: 'Text', text: /Two/ }))?.text).toBe('Two ^·')
   await ui.unmount()
 })
 
@@ -660,32 +743,27 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
 
     const ui = await $.ui.mount({ ...PANE, surface })
-    // The title reads as written, its tags plain: the only #bug drawn on its own is its button's.
-    expect((await ui.find({ type: 'Text', text: /branch switching/ }))?.text).toBe('1 Fix the branch switching #bug and #ios')
+    // A tag inside the sentence stays in the title, plain: the only #bug drawn on its own is its button's.
+    expect((await ui.find({ type: 'Text', text: /branch switching/ }))?.text).toBe('Fix the branch switching #bug and #ios ^1')
     expect(await ui.findAll({ type: 'Text', text: /^#bug$/ })).toHaveLength(1)
     // The row's text column may shrink below its one-line description, so the title wraps.
-    const column = ((await ui.findAll({ type: 'Box' })) as any[]).find(box => box.props.minWidth === 0)
+    const column = ((await ui.findAll({ type: 'Box' })) as any[]).find(box => box.props.minWidth === 0 && box.props.flexGrow === 1 && box.props.flexDirection === 'column')
     expect(column?.props).toMatchObject({ flexGrow: 1, flexShrink: 1, flexDirection: 'column' })
-    // The tag line: one button per tag; #123 and code are not tags.
+    // One button per tag, after the description's first line; #123 and code are not tags.
     expect(await ui.find({ key: 'todo-tag-1-bug' })).toBeTruthy()
     expect(await ui.find({ key: 'todo-tag-1-ios' })).toBeTruthy()
     expect(await ui.find({ key: 'todo-tag-1-123' })).toBeFalsy()
     expect(await ui.find({ key: 'todo-tag-1-notatag' })).toBeFalsy()
     expect(await ui.find({ key: 'todo-tag-2-bug' })).toBeFalsy()
-    // On the desktop a small gap sets the tag line off the title.
-    expect(((await ui.find({ key: 'todo-tags-1' })) as any)?.props.marginTop).toBe(surface === 'desktop' ? 0.15 : 0)
+    // A gap sets the tags off the description's line.
+    expect(((await ui.find({ key: 'todo-tags-1' })) as any)?.props.marginLeft).toBe(surface === 'desktop' ? 'xs' : 1)
     // And a small gap above each row but the first.
     expect(((await ui.find({ key: 'todo-row-1' })) as any)?.props.marginTop).toBe(0)
     expect(((await ui.find({ key: 'todo-row-2' })) as any)?.props.marginTop).toBe(surface === 'desktop' ? 'xs' : 0)
-    // On desktop a thin blue border, no padding of its own; the terminal draws coloured text alone.
+    // A tag in a row is plain: dim on the desktop (which draws a button's label uncoloured), blue in the terminal.
     expect((await ui.find({ key: 'todo-tag-1-bug' }))?.text).toBe('#bug')
-    const chip = (await ui.find({ key: 'todo-tag-1-bug-chip' })) as any
-    if (surface === 'desktop') {
-      expect(chip?.props).toMatchObject({ borderStyle: 'single', paddingX: 0, paddingY: 0 })
-      expect(chip?.props.borderColor).toBeTruthy()
-    } else {
-      expect(chip).toBeFalsy()
-    }
+    expect(await ui.find({ key: 'todo-tag-1-bug-chip' })).toBeFalsy()
+    expect(((await ui.find({ key: 'todo-tag-1-bug' })) as any)?.props.dimColor).toBe(surface === 'desktop')
     await ui.unmount()
   })
 }
@@ -696,43 +774,60 @@ for (const surface of ['terminal', 'desktop'] as const) {
     fakeHost(on, files)
     await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
     const ui = await $.ui.mount({ ...PANE, surface })
+    await ui.press({ key: 'todo-menu' })
     expect(await ui.find({ key: 'todo-sort' })).toBeTruthy()
-    // No field until ⌕ Search, in the header before ↗ Open File, opens it.
+    await ui.press({ key: 'todo-menu' })
+    // No field until ⌕, in the header before ⋯, opens it; / presses it while the pane has the keyboard.
     expect(await ui.find({ key: 'todo-search-0' })).toBeFalsy()
-    expect((await ui.find({ key: 'todo-search-open' }))?.text).toBe('⌕ Search')
+    const open = (await ui.find({ key: 'todo-search-open' })) as any
+    // The terminal's is a button with chrome, `[ 🔎 ]`, as is `[ Options ]`; the desktop's a plain glyph.
+    expect(open?.text).toBe(surface === 'terminal' ? '🔎' : '⌕')
+    expect(open?.props.plain).toBe(surface === 'terminal' ? undefined : true)
+    expect(((await ui.find({ key: 'todo-menu' })) as any)?.text).toBe(surface === 'terminal' ? 'Options' : '⋯')
+    expect(open?.props.label).toBe('Search')
+    expect(open?.props.hotkey).toBe(surface === 'terminal' ? '/' : undefined)
     const header = ((await ui.findAll({ type: 'Box' })) as any[])
       .map(box => JSON.stringify(box))
-      .filter(text => text.includes('"todo-open"'))
-      .sort((a, b) => a.length - b.length)[0]
+      .filter(text => text.includes('"todo-menu"'))
+      .sort((a, b) => a.length - b.length)[0]!
     expect(header.indexOf('"todo-search-open"')).toBeGreaterThan(-1)
-    expect(header.indexOf('"todo-search-open"')).toBeLessThan(header.indexOf('"todo-open"'))
+    expect(header.indexOf('"todo-search-open"')).toBeLessThan(header.indexOf('"todo-menu"'))
 
     // A tag from a row's tag line filters, and shows the field with the filter line; a description's tag counts too.
     await ui.press({ key: 'todo-tag-1-ios' })
     expect(await ui.find({ key: 'todo-search-0' })).toBeTruthy()
     // In the terminal the field sits in a dim rounded border; the desktop draws a field of its own.
     expect(((await ui.find({ key: 'todo-search-row' })) as any)?.props.borderStyle).toBe(surface === 'terminal' ? 'round' : undefined)
-    // ⌕ Search stays, selected: not dimmed, and outlined on the desktop.
-    expect(((await ui.find({ key: 'todo-search-open' })) as any)?.props.dimColor).toBe(false)
+    // ⌕ Search stays, selected: not dimmed and outlined on the desktop, the accent `[ 🔎 ]` in the terminal.
+    const selected = (await ui.find({ key: 'todo-search-open' })) as any
+    if (surface === 'terminal') expect(selected?.props.variant).toBe('primary')
+    else expect(selected?.props.dimColor).toBe(false)
     expect(!!(await ui.find({ key: 'todo-search-open-chip' }))).toBe(surface === 'desktop')
-    expect((await ui.find({ type: 'Text', text: /Write docs/ }))?.text).toBe('2 Write docs')
+    expect((await ui.find({ type: 'Text', text: /Write docs/ }))?.text).toBe('Write docs ^2')
     expect(await ui.find({ type: 'Text', text: /Polish/ })).toBeFalsy()
     expect(await ui.find({ type: 'Text', text: /^Filter:$/ })).toBeTruthy()
     // Each tag's ✕ says a tap removes it; no hint line beside.
     expect(await ui.find({ type: 'Text', text: /remove it from the filter/ })).toBeFalsy()
     // Beside groups the ungrouped items are titled Ungrouped and counted as any group is.
-    expect((await summaries(ui)).slice(0, 2)).toEqual(['2 of 2 match', 'No match here · 1 item'])
+    expect((await summaries(ui)).slice(0, 2)).toEqual(['2 of 2', 'No match'])
     expect(await ui.find({ type: 'Text', text: /^Ungrouped$/ })).toBeTruthy()
+    // No reordering while filtered: ⋯ leaves it out.
+    await ui.press({ key: 'todo-menu' })
     expect(await ui.find({ key: 'todo-sort' })).toBeFalsy()
+    await ui.press({ key: 'todo-menu' })
+    // The list's other tags are offered beside the active one.
+    expect((await ui.find({ key: 'todo-offer-bug' }))?.text).toBe('#bug')
     // Two tags: an item must have both.
     await ui.press({ key: 'todo-tag-1-bug' })
     expect(await ui.find({ type: 'Text', text: /Write docs/ })).toBeFalsy()
-    expect((await ui.find({ type: 'Text', text: /Fix login/ }))?.text).toBe('1 Fix login #bug #ios')
+    expect((await ui.find({ type: 'Text', text: /Fix login/ }))?.text).toBe('Fix login ^1')
     // A tag in the filter row ends in ✕, and a tap there removes it; a row's tag has no ✕.
     expect((await ui.find({ key: 'todo-filter-bug' }))?.text).toBe('#bug ✕')
-    // In the terminal, two cells between tags and a blank line under the block.
-    expect(((await ui.find({ key: 'todo-filter-row' })) as any)?.props.gap).toBe(surface === 'terminal' ? 'md' : 'xs')
-    expect(((await ui.find({ key: 'todo-search-block' })) as any)?.props.marginBottom).toBe(surface === 'terminal' ? 1 : 0)
+    // In the terminal, two cells between tags.
+    const filterRow = ((await ui.find({ key: 'todo-filter-row' })) as any)?.props
+    expect([filterRow?.columnGap, filterRow?.rowGap]).toEqual(surface === 'terminal' ? [2, 0] : ['xs', 'xs'])
+    // In the terminal a line of space between the search block and the add field.
+    expect(((await ui.find({ key: 'todo-add-row' })) as any)?.props.marginTop).toBe(surface === 'terminal' ? 1 : 0)
     expect((await ui.find({ key: 'todo-tag-1-bug' }))?.text).toBe('#bug')
     await ui.press({ key: 'todo-filter-bug' })
     await ui.press({ key: 'todo-filter-ios' })
@@ -742,14 +837,16 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await ui.find({ key: 'todo-search-0' })).toBeFalsy()
 
     // Search: title and description, any case; the number is the file's.
-    expect(((await ui.find({ key: 'todo-search-open' })) as any)?.props.dimColor).toBe(true)
+    const closed = (await ui.find({ key: 'todo-search-open' })) as any
+    if (surface === 'terminal') expect(closed?.props.variant).toBeUndefined()
+    else expect(closed?.props.dimColor).toBe(true)
     await ui.press({ key: 'todo-search-open' })
     expect(await ui.find({ key: 'todo-search-clear' })).toBeFalsy() // ✕ only while there is text
     await ui.input({ key: 'todo-search-0', text: 'POLISH', kind: 'change' })
-    expect((await ui.find({ type: 'Text', text: /Polish/ }))?.text).toBe('3 Polish #bug')
+    expect((await ui.find({ type: 'Text', text: /Polish/ }))?.text).toBe('Polish ^3')
     expect(await ui.find({ type: 'Text', text: /Fix login/ })).toBeFalsy()
     await ui.input({ key: 'todo-search-0', text: 'setup', kind: 'change' })
-    expect((await ui.find({ type: 'Text', text: /Write docs/ }))?.text).toBe('2 Write docs')
+    expect((await ui.find({ type: 'Text', text: /Write docs/ }))?.text).toBe('Write docs ^2')
     // ✕ clears the text; the field stays open.
     await ui.press({ key: 'todo-search-clear' })
     expect(await ui.find({ key: 'todo-search-1' })).toBeTruthy()
@@ -766,7 +863,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.press({ key: 'todo-search-open' })
     await ui.input({ key: 'todo-search-2', text: 'login', kind: 'change' })
     await ui.input({ key: 'todo-add-0', text: 'New thing' })
-    expect((await ui.find({ type: 'Text', text: /New thing/ }))?.text).toBe('4 New thing')
+    expect((await ui.find({ type: 'Text', text: /New thing/ }))?.text).toBe('New thing ^4')
     expect(plain(files.get(PATH))).toContain('about #ios setup\n- [ ] New thing\n\n## Later')
     expect(await ui.find({ key: 'todo-search-3' })).toBeFalsy()
     await ui.unmount()
@@ -782,7 +879,7 @@ test('a worktree with no list yet offers its repo’s per-branch lists from befo
   await $.session.start({ cwd: WT, surface: 'desktop', isInteractive: true })
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await ui.find({ key: `todo-old-${OLD}` }))?.text).toBe('↘ claude/x')
+  expect((await ui.find({ key: `todo-old-${OLD}` }))?.text).toBe('↘ Move claude/x here')
   expect(await ui.find({ key: 'todo-old-/home/me/Documents/ClaudeToDos/app/main.md' })).toBeTruthy()
   await ui.press({ key: `todo-old-${OLD}` })
   // mv makes no folder, so the lists folder is made first.
@@ -790,7 +887,7 @@ test('a worktree with no list yet offers its repo’s per-branch lists from befo
   expect(ran.slice(0, moveAt).some(argv => argv.join(' ') === 'mkdir -p /home/me/ClaudeToDos')).toBe(true)
   expect(plain(files.get(HERE))).toBe('- [ ] From before\n')
   expect(files.has(OLD)).toBe(false)
-  expect((await ui.find({ type: 'Text', text: /From before/ }))?.text).toBe('1 From before')
+  expect((await ui.find({ type: 'Text', text: /From before/ }))?.text).toBe('From before ^1')
   expect(await ui.find({ key: 'todo-old-/home/me/Documents/ClaudeToDos/app/main.md' })).toBeFalsy()
   await ui.unmount()
 })
@@ -801,8 +898,10 @@ for (const surface of ['terminal', 'desktop'] as const) {
     fakeHost(on, files)
     await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
     const ui = await $.ui.mount({ ...PANE, surface })
+    await ui.press({ key: 'todo-menu' })
     expect(await ui.find({ key: 'todo-hide' })).toBeTruthy()
-    await ui.press({ key: 'todo-clear' })
+    await ui.press({ key: 'todo-menu' })
+    await choose(ui, 'todo-clear')
     await ui.press({ key: 'todo-clear-all' })
     expect(plain(files.get(PATH))).toBe('- [ ] Open\n')
     await ui.unmount()
@@ -813,8 +912,8 @@ test('a file with Windows line endings reads', async ($, on) => {
   fakeHost(on, new Map([[PATH, '- [ ] One\r\n- [x] Two\r\n']]))
   await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: /One/ }))?.text).toBe('1 One')
-  expect((await ui.find({ type: 'Text', text: /Two/ }))?.text).toBe('2 Two')
+  expect((await ui.find({ type: 'Text', text: /One/ }))?.text).toBe('One ^1')
+  expect((await ui.find({ type: 'Text', text: /Two/ }))?.text).toBe('Two ^2')
   await ui.unmount()
 })
 
@@ -826,7 +925,7 @@ test('a failed read is tried again: the next look reads the unchanged file', asy
   broken.clear()
   await $.classic.Stop({ stop_hook_active: false })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: /One/ }))?.text).toBe('1 One')
+  expect((await ui.find({ type: 'Text', text: /One/ }))?.text).toBe('One ^1')
   await ui.unmount()
 })
 
@@ -853,7 +952,7 @@ test('taking the keyboard looks at the file again, once that draw is done', asyn
   // A draw can't write state, so the look comes just after it.
   expect(await focused.find({ type: 'Text', text: /HooksError/ })).toBeFalsy()
   await clock.advance(1)
-  expect((await focused.find({ type: 'Text', text: /Two/ }))?.text).toBe('· Two')
+  expect((await focused.find({ type: 'Text', text: /Two/ }))?.text).toBe('Two ^·')
   await focused.unmount()
 })
 
@@ -869,24 +968,42 @@ test('terminal: the search and add fields work side by side', async ($, on) => {
   expect(plain(files.get(PATH))).toBe('- [ ] Alpha\n- [ ] Beta\n- [ ] Alpha two\n')
   // It matched the search, so the search stays.
   expect(await ui.find({ type: 'Text', text: /Beta/ })).toBeFalsy()
-  expect((await ui.find({ type: 'Text', text: /Alpha two/ }))?.text).toBe('3 Alpha two')
+  expect((await ui.find({ type: 'Text', text: /Alpha two/ }))?.text).toBe('Alpha two ^3')
   await ui.unmount()
 })
 
-test('every tag button is blue, text and border alike; in the title tags are plain', async ($, on) => {
-  const files = new Map([[PATH, '- [ ] Tags #ui #desktop #terminal #tag\n']])
-  fakeHost(on, files)
-  await $.session.start({ cwd: '/src/app', surface: 'desktop', isInteractive: true })
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface}: tag buttons are blue in the terminal, dim on the desktop; an active one is marked; in the title tags are plain`, async ($, on) => {
+    const files = new Map([[PATH, '- [ ] Tags #ui #desktop #terminal #tag\n']])
+    fakeHost(on, files)
+    await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
 
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  for (const tag of ['ui', 'desktop', 'terminal', 'tag']) {
-    expect(((await ui.find({ key: `todo-tag-1-${tag}-chip` })) as any)?.props.borderColor).toBe('ide')
-    const texts = (await ui.findAll({ type: 'Text', text: new RegExp(`^#${tag}$`) })) as any[]
-    expect(texts.length).toBe(1) // on its button only
-    expect(texts[0].props.color).toBe('ide')
-  }
-  await ui.unmount()
-})
+    const ui = await $.ui.mount({ ...PANE, surface })
+    // Tags that end a title are dropped from it, as the buttons show them; the file keeps them.
+    expect((await ui.find({ type: 'Text', text: /^Tags/ }))?.text).toBe('Tags ^1')
+    expect(files.get(PATH)).toContain('- [ ] Tags #ui #desktop #terminal #tag ^1')
+    for (const tag of ['ui', 'desktop', 'terminal', 'tag']) {
+      const texts = (await ui.findAll({ type: 'Text', text: new RegExp(`^#${tag}$`) })) as any[]
+      expect(texts.length).toBe(1) // on its button only
+      expect(texts[0].props.color).toBe(surface === 'terminal' ? 'ide' : undefined)
+    }
+    await ui.press({ key: 'todo-tag-1-ui' })
+    // In the filter row: ✕ after it; bold in the terminal, outlined on the desktop.
+    expect((await ui.find({ key: 'todo-filter-ui' }))?.text).toBe('#ui ✕')
+    expect(!!(await ui.find({ key: 'todo-filter-ui-chip' }))).toBe(surface === 'desktop')
+    // Chosen: blue and bold in the terminal, a blue outline on the desktop. The others: light grey, uncoloured.
+    const chosen = (await ui.find({ key: 'todo-filter-ui' })) as any
+    expect(chosen?.props.dimColor).toBe(false)
+    if (surface === 'terminal') expect(JSON.stringify(chosen)).toContain('"color":"ide"')
+    else expect(((await ui.find({ key: 'todo-filter-ui-chip' })) as any)?.props.borderColor).toBe('suggestion')
+    const other = (await ui.find({ key: 'todo-offer-desktop' })) as any
+    expect(other?.props.dimColor).toBe(true)
+    expect(JSON.stringify(other)).not.toContain('"color":"ide"')
+    // Under the task the tags keep their colour in the terminal.
+    expect(JSON.stringify(await ui.find({ key: 'todo-tag-1-desktop' }))).toContain(surface === 'terminal' ? '"color":"ide"' : '#desktop')
+    await ui.unmount()
+  })
+}
 
 test('desktop: a group heading longer than a hover scope allows still draws, and clears its own', async ($, on) => {
   const LONG = 'A group heading that runs long enough to pass sixty four characters'
@@ -894,7 +1011,7 @@ test('desktop: a group heading longer than a hover scope allows still draws, and
   fakeHost(on, files)
   await $.session.start({ cwd: '/src/app', surface: 'desktop', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await ui.find({ type: 'Text', text: /open one/ }))?.text).toBe('2 open one')
+  expect((await ui.find({ type: 'Text', text: /open one/ }))?.text).toBe('open one ^2')
   await ui.press({ key: `todo-clear-group-${LONG}` })
   await ui.press({ key: 'todo-clear-all' })
   expect(plain(files.get(PATH))).toBe(`## ${LONG}\n- [ ] open one\n`)
@@ -908,7 +1025,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
     const ui = await $.ui.mount({ ...PANE, surface })
     const label = (await ui.find({ type: 'Text', text: /^NOW/ })) as any
-    expect(label?.text).toBe('NOW • Release')
+    expect(label?.text).toBe('NOW · Release')
     expect(label?.props.wrap).toBe('truncate-end')
     // One text, NOW's colour and weight: nothing makes the group look fainter.
     expect(label?.props).toMatchObject({ color: 'claude', weight: 'semibold' })
@@ -996,7 +1113,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     fakeHost(on, files, undefined, undefined, false)
     await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
     const ui = await $.ui.mount({ ...PANE, surface })
-    await ui.press({ key: 'todo-sort' })
+    await choose(ui, 'todo-sort')
     files.set(PATH, '- [ ] Z\n- [ ] A\n- [ ] B\n- [ ] C\n')
     await ui.press({ key: 'todo-up-n2' }) // drawn as C
     expect(plain(files.get(PATH))).toBe('- [ ] Z\n- [ ] A\n- [ ] C\n- [ ] B\n')
@@ -1050,8 +1167,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     fakeHost(on, files)
     await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
     const ui = await $.ui.mount({ ...PANE, surface })
-    const one = await ui.find({ type: 'Text', text: /One$/ })
-    const id = String(one?.text).split(' ')[0]
+    const one = await ui.find({ type: 'Text', text: /^One \^/ })
+    const id = /\^(\d+)$/.exec(String(one?.text))?.[1]
     await ui.press({ key: `todo-${id}` })
     expect(plain(files.get(PATH))).toBe(HAND.replace('- [ ] One', '- [x] One'))
     await ui.unmount()
@@ -1125,21 +1242,20 @@ for (const surface of ['terminal', 'desktop'] as const) {
     fakeHost(on, new Map([[PATH, GROUPS]]))
     await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
     const ui = await $.ui.mount({ ...PANE, surface })
-    // Skipped items are out of the count, as before; no x/y beside the title any more.
-    expect((await summaries(ui))[0]).toBe('2/4 done · 1 half-done · 1 skipped')
+    // Beside each title: done of those not skipped; Empty; skipped alone.
+    expect((await summaries(ui))[0]).toBe('2/4')
     expect((await summaries(ui))[1]).toBe('Empty')
     expect((await summaries(ui))[2]).toBe('1 skipped')
-    expect(await ui.find({ type: 'Text', text: /^\d+\/\d+$/ })).toBeFalsy()
 
-    // Searching: how many of the group match, the matches' states in brackets.
+    // Searching: how many of the group match.
     await ui.press({ key: 'todo-search-open' })
     await ui.input({ key: 'todo-search-0', text: 'ap', kind: 'change' })
-    expect((await summaries(ui))[0]).toBe('2 of 5 match (2 done)')
-    expect((await summaries(ui))[2]).toBe('No match here · 1 item')
+    expect((await summaries(ui))[0]).toBe('2 of 5')
+    expect((await summaries(ui))[2]).toBe('No match')
     await ui.input({ key: 'todo-search-0', text: 'a', kind: 'change' })
-    expect((await summaries(ui))[0]).toBe('4 of 5 match (2 done · 1 half-done · 1 skipped)')
+    expect((await summaries(ui))[0]).toBe('4 of 5')
     await ui.input({ key: 'todo-search-0', text: 'cherry', kind: 'change' })
-    expect((await summaries(ui))[0]).toBe('1 of 5 match')
+    expect((await summaries(ui))[0]).toBe('1 of 5')
     await ui.unmount()
   })
 
@@ -1164,7 +1280,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.press({ key: 'todo-fold-0' })
     expect((await ui.find({ key: 'todo-fold-0' }))?.text).toBe('▷ ')
     expect(await ui.find({ type: 'Text', text: /cherry/ })).toBeFalsy()
-    expect((await summaries(ui))[0]).toBe('2/4 done · 1 half-done · 1 skipped')
+    expect((await summaries(ui))[0]).toBe('2/4')
     // Kept per list file; the file itself doesn't change.
     expect(store.get(`collapsed ${PATH}`)?.value).toEqual(['Mixed'])
     expect(plain(files.get(PATH))).toBe(GROUPS)
@@ -1182,9 +1298,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await ui.find({ key: 'todo-fold-0' })).toBeFalsy()
     await ui.input({ key: 'todo-search-0', text: '', kind: 'change' })
     expect(await ui.find({ type: 'Text', text: /cherry/ })).toBeFalsy()
-    await ui.press({ key: 'todo-sort' })
+    await choose(ui, 'todo-sort')
     expect(await ui.find({ type: 'Text', text: /cherry/ })).toBeTruthy()
-    await ui.press({ key: 'todo-sort' })
+    await choose(ui, 'todo-sort')
     expect(await ui.find({ type: 'Text', text: /cherry/ })).toBeFalsy()
 
     // Opened again, the key goes.
@@ -1226,9 +1342,9 @@ test('[?] is a question: its own glyph, open, exclusive with current; NOW says w
   fakeHost(on, files)
   await $.session.start({ cwd: '/src/app', surface: 'desktop', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await ui.find({ key: 'todo-3' }))?.text).toBe('❓')
+  expect((await ui.find({ key: 'todo-3' }))?.text).toBe('?')
   // Open: counted with what is left to do.
-  expect((await summaries(ui))[0]).toBe('0/3 done · 1 question')
+  expect((await summaries(ui))[0]).toBe('0/3')
 
   // Starting a question replaces it; the old current item goes half-done.
   await $.command.run({ command: 'todo', args: 'start 3' })
@@ -1237,7 +1353,13 @@ test('[?] is a question: its own glyph, open, exclusive with current; NOW says w
   const asked = await $.command.run({ command: 'todo', args: 'ask 3' })
   expect(asked.text).toBe('Question: todo 3 “Three”')
   expect(plain(files.get(PATH))).toBe('## Work\n\n- [/] One\n- [ ] Two\n- [?] Three\n')
-  expect((await ui.find({ type: 'Text', text: /^Nothing current/ }))?.text).toBe('Nothing current · todo 3 has a question')
+  expect((await ui.find({ type: 'Text', text: /^Nothing in progress/ }))?.text).toBe('Nothing in progress · todo 3 has a question')
+  // Its glyph alone marks it: no word after the title.
+  expect((await ui.find({ type: 'Text', text: /^Three/ }))?.text).toBe('Three ^3')
+  // Start next makes the first open item current: One, half-done, above Two.
+  await ui.press({ key: 'todo-start-next' })
+  expect(plain(files.get(PATH))).toBe('## Work\n\n- [*] One\n- [ ] Two\n- [?] Three\n')
+  await $.command.run({ command: 'todo', args: 'half 1' })
   // A press on its box ticks it, as any open item.
   await ui.press({ key: 'todo-3' })
   expect(plain(files.get(PATH))).toBe('## Work\n\n- [/] One\n- [ ] Two\n- [x] Three\n')
@@ -1322,12 +1444,12 @@ test('ids: an item Claude adds without one gets it at the end of the turn, in pl
   await $.session.start({ cwd: '/src/app', surface: 'desktop', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   // The first look writes nothing: Claude may be editing the file.
-  expect((await ui.find({ type: 'Text', text: /One/ }))?.text).toBe('· One')
+  expect((await ui.find({ type: 'Text', text: /One/ }))?.text).toBe('One ^·')
   expect(files.get(PATH)).toBe('# Mine\n\n- [ ] One\n')
   // The turn's end gives today's numbers as ids, and the counter under the title; every other byte stays.
   await $.classic.Stop({ stop_hook_active: false })
   expect(files.get(PATH)).toBe('# Mine\n<!-- todo-pane next-id: 2 -->\n\n- [ ] One ^1\n')
-  expect((await ui.find({ type: 'Text', text: /One/ }))?.text).toBe('1 One')
+  expect((await ui.find({ type: 'Text', text: /One/ }))?.text).toBe('One ^1')
   // Nothing missing: nothing written.
   files.set(PATH, '# Mine\n<!-- todo-pane next-id: 2 -->\n\n- [ ] One ^1\n- [ ] Two\n  a note\n')
   await $.classic.Stop({ stop_hook_active: false })
@@ -1472,7 +1594,7 @@ test('desktop: Ungrouped folds and clears its own done items like any group; alo
   fakeHost(on, files)
   await $.session.start({ cwd: '/src/app', surface: 'desktop', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await summaries(ui))[0]).toBe('1/2 done')
+  expect((await summaries(ui))[0]).toBe('1/2')
   await ui.press({ key: 'todo-clear-ungrouped' })
   await ui.press({ key: 'todo-clear-all' })
   expect(plain(files.get(PATH))).toBe('- [ ] u2\n\n## A\n- [x] a1\n')
@@ -1574,23 +1696,24 @@ test('desktop: ✎ Edit in the row toolbar puts the item in the prompt box, givi
 })
 
 for (const surface of ['terminal', 'desktop'] as const) {
-  test(`${surface}: ⓘ Help shows each state and the commands, as /todo help does; the footer points to it`, async ($, on) => {
+  test(`${surface}: Help & shortcuts in ⋯ shows each state and the commands, as /todo help does; the footer says how to act`, async ($, on) => {
     fakeHost(on, new Map([[PATH, '- [ ] One\n']]))
     await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect(await ui.find({ type: 'Text', text: /Click a box|\/todo x 12/ })).toBeTruthy()
-    expect((await ui.find({ type: 'Text', text: / · ⓘ Help$/ }))?.text).toBe(
-      surface === 'desktop' ? 'Click a box to tick it · ⋯ on a row for more · ⓘ Help' : '/todo x 12 · ? / * - o · ⓘ Help',
+    // Headed NOTE:, a line of space above it.
+    expect(((await ui.find({ key: 'todo-note-line' })) as any)?.props.marginTop).toBe(surface === 'desktop' ? 'sm' : 1)
+    expect((await ui.find({ type: 'Text', text: /^NOTE: / }))?.text).toBe(
+      surface === 'desktop' ? 'NOTE: Click a checkbox to tick/reset it. Hover a task for ▶ (Start) or ⋯ (More).' : 'NOTE: Click a checkbox to tick/reset it. ⋯ (More) on a task for its actions; / to search.',
     )
-    expect(await ui.find({ type: 'Text', text: /^❓/ })).toBeFalsy()
-    await ui.press({ key: 'todo-help' })
-    expect((await ui.find({ type: 'Text', text: /^❓/ }))?.text).toBe('❓  [?]  question: needs a review, or has a question or a doubt · /todo ? <id> or /todo ask <id>')
+    expect(await ui.find({ type: 'Text', text: /^\?  \[/ })).toBeFalsy()
+    await choose(ui, 'todo-help')
+    expect((await ui.find({ type: 'Text', text: /^\?  \[/ }))?.text).toBe('?  [?]  question: needs a review, or has a question or a doubt · /todo ? <id> or /todo ask <id>')
     expect(await ui.find({ type: 'Text', text: /^\/todo renumber/ })).toBeTruthy()
     const printed = await $.command.run({ command: 'todo', args: 'help' })
-    expect(printed.text).toContain('⬜  [ ]  to do · /todo o <id> or /todo reset <id>')
+    expect(printed.text).toContain('○  [ ]  to do · /todo o <id> or /todo reset <id>')
     expect(printed.text).toContain('/todo edit <id>')
-    await ui.press({ key: 'todo-help' })
-    expect(await ui.find({ type: 'Text', text: /^❓/ })).toBeFalsy()
+    await choose(ui, 'todo-help')
+    expect(await ui.find({ type: 'Text', text: /^\?  \[/ })).toBeFalsy()
     await ui.unmount()
   })
 }
