@@ -45,7 +45,13 @@ const isSearchOpen = atom({ plugin: 'todo-pane', key: 'isSearchOpen' } as const,
  * A press, not a hover, keeps it: the desktop hides a hover reveal as soon as a popup takes the pointer.
  */
 const toolbarRow = atom({ plugin: 'todo-pane', key: 'toolbarRow' } as const, null as string | null)
-/** Whether ⓘ Help opened its section. */
+/** Whether ⋯ opened its menu in the header. */
+const isMenuOpen = atom({ plugin: 'todo-pane', key: 'isMenuOpen' } as const, false)
+/** How many items the last Clear Done removed, while Undo is offered; null for none. */
+const cleared = atom({ plugin: 'todo-pane', key: 'cleared' } as const, null as number | null)
+/** The file before and after the last Clear Done, for Undo. Kept for the session; a reload drops it. */
+let lastClear: { path: string; before: string; after: string } | undefined
+/** Whether Help & shortcuts opened its section. */
 const isHelpOpen = atom({ plugin: 'todo-pane', key: 'isHelpOpen' } as const, false)
 /** The tags the list is filtered by, lower case; an item shows when it has all of them. */
 const filter = atom({ plugin: 'todo-pane', key: 'filter' } as const, [] as string[])
@@ -99,18 +105,30 @@ const CODE = /`[^`]*`/g
  */
 const TAG_COLOR = 'ide'
 
-/** A 6px bar as wide as its slot: a grey track that reads on light and dark, the done part green. */
+/** A 4px bar as wide as its slot: a grey track that reads on light and dark, the done part green. */
 function progressSvg(fraction: number): string {
   const fill = Math.round(Math.min(1, Math.max(0, fraction)) * 400)
   return (
-    '<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="6" viewBox="0 0 400 6" preserveAspectRatio="none">' +
-    '<rect width="400" height="6" rx="3" fill="rgba(128,128,128,0.3)"/>' +
-    (fill > 0 ? `<rect width="${fill}" height="6" rx="3" fill="#34C759"/>` : '') +
+    '<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="4" viewBox="0 0 400 4" preserveAspectRatio="none">' +
+    '<rect width="400" height="4" rx="2" fill="rgba(128,128,128,0.3)"/>' +
+    (fill > 0 ? `<rect width="${fill}" height="4" rx="2" fill="#34C759"/>` : '') +
     '</svg>'
   )
 }
+/** The desktop's rule under a group's title: a 1px line as wide as the pane, grey on light and dark. */
+const HAIRLINE =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="1" viewBox="0 0 400 1" preserveAspectRatio="none">' +
+  '<rect width="400" height="1" fill="rgba(128,128,128,0.35)"/></svg>'
+/** How many tags the search block offers to filter by. */
+const MAX_TAG_CHIPS = 16
 
-const GLYPH: Record<TodoState, string> = { ' ': '⬜', '*': '▶️', '/': '⏸️', '?': '❓', x: '✅', '-': '⏭️' }
+/**
+ * Each state's glyph: text, one cell wide, so it lines up on every surface and reads on light and dark. The
+ * terminal colours a glyph (GLYPH_COLOR); a desktop button draws its label uncoloured.
+ */
+const GLYPH: Record<TodoState, string> = { ' ': '○', '*': '▶', '/': '◐', '?': '?', x: '✓', '-': '⊘' }
+/** The colour a glyph is drawn in where the surface colours a button's text: only where colour means something. */
+const GLYPH_COLOR: Record<TodoState, 'claude' | 'warning' | 'success' | undefined> = { ' ': undefined, '*': 'claude', '/': undefined, '?': 'warning', x: 'success', '-': undefined }
 /** Each state's name, as toasts and help say it. */
 const STATE_NAME: Record<TodoState, string> = { ' ': 'To do', '*': 'Current', '/': 'Half-done', '?': 'Question', x: 'Done', '-': 'Skipped' }
 /** The desktop picker's options, in the order a list runs: each state's glyph and name. */
@@ -799,7 +817,7 @@ const HELP = [
     const what = { ' ': 'to do', '*': 'current, one at a time', '/': 'half-done', '?': 'question: needs a review, or has a question or a doubt', x: 'done', '-': 'skipped: won’t do' }[state]
     return `${GLYPH[state]}  [${state}]  ${what} · /todo ${stateValue(state)} <id> or /todo ${word} <id>`
   }),
-  'Items are named by their id, the muted number before the title: todo 12, or ^12 in a command. It stays the same as items move.',
+  'Items are named by their id, the muted ^12 after the title: todo 12, or ^12 in a command. It stays the same as items move.',
   'Notes are markdown. A checkbox in a note is changed with /todo edit <id>.',
   '',
   'Commands:',
@@ -1205,8 +1223,8 @@ const noteKey = (item: TodoItem, isCard: boolean) =>
 /** A row's part of its buttons' keys: its id, or `n` and its place while it has none. */
 const rowKey = (item: TodoItem, i: number) => (item.id !== undefined ? String(item.id) : `n${i}`)
 
-/** The id as drawn before a title, muted: `·` while it has none. */
-const idLabel = (item: TodoItem) => `${item.id ?? '·'} `
+/** The id as drawn after a title, muted: ` ^12`, or ` ^·` while it has none. */
+const idTag = (item: TodoItem) => ` ^${item.id ?? '·'}`
 
 type Row = { item: TodoItem; i: number }
 /**
@@ -1393,38 +1411,42 @@ export const register: Register = (on, options) => {
     const fold = (group: string, isFolded: boolean) => async () => {
       if (current.path) await setCollapsed($, current.path, group, isFolded)
     }
-    /**
-     * A group's summary, under its title. Searching, how many of its items match, then the matches'
-     * statuses in brackets; else the done count of those not skipped, then the other statuses.
-     */
-    const subtitle = (rows: Row[], shown: Row[], hidden: number) => {
+    /** A group's count, beside its title: done of those not skipped; searching, how many match. */
+    const groupCount = (rows: Row[], shown: Row[]) => {
       if (rows.length === 0) return 'Empty'
-      const items = (n: number) => `${n} ${n === 1 ? 'item' : 'items'}`
-      if (shown.length === 0) return `No match here · ${items(rows.length)}`
-      const count = (state: TodoState) => shown.filter(row => row.item.state === state).length
-      const done = count('x')
-      const statuses = [
-        ...(isFiltering && done > 0 ? [`${done} done`] : []),
-        ...(count('/') > 0 ? [`${count('/')} half-done`] : []),
-        ...(count('?') > 0 ? [`${count('?')} ${count('?') === 1 ? 'question' : 'questions'}`] : []),
-        ...(count('-') > 0 ? [`${count('-')} skipped`] : []),
-        ...(hidden > 0 ? [`${hidden} done hidden`] : []),
-      ]
-      if (isFiltering) {
-        const match = `${shown.length} of ${rows.length} match`
-        return statuses.length > 0 ? `${match} (${statuses.join(' · ')})` : match
-      }
-      const counted = shown.length - count('-')
-      return [...(counted > 0 ? [`${done}/${counted} done`] : []), ...statuses].join(' · ')
+      if (isFiltering) return shown.length === 0 ? 'No match' : `${shown.length} of ${rows.length}`
+      const skipped = rows.filter(row => row.item.state === '-').length
+      const doneHere = rows.filter(row => row.item.state === 'x').length
+      return rows.length > skipped ? `${doneHere}/${rows.length - skipped}` : `${skipped} skipped`
     }
     const ask = (scope: ClearScope) => async () => {
       await update($, clearing, () => scope)
     }
+    /** Clears, keeping the file as it was for Undo while the list stays as the clear left it. */
     const clear = (scope: ClearScope, keep: number) => async () => {
       await update($, clearing, () => null)
-      await change($, doc => {
-        clearDone(doc, scope.group, keep)
+      const place = await locate($)
+      const before = (await $.fs.exists(place.path)) ? await $.fs.read(place.path) : undefined
+      let count = 0
+      const said = await change($, doc => {
+        count = clearDone(doc, scope.group, keep)
       })
+      if (said) return say(said)
+      if (before === undefined || count === 0) return
+      lastClear = { path: place.path, before, after: await $.fs.read(place.path) }
+      await update($, cleared, () => count)
+    }
+    /** Puts the cleared items back: only while the file is as the clear left it, so no later change is lost. */
+    const undoClear = async () => {
+      const kept = lastClear
+      lastClear = undefined
+      await update($, cleared, () => null)
+      if (!kept) return say('Nothing to undo.')
+      const place = await locate($)
+      const now = place.path === kept.path && (await $.fs.exists(kept.path)) ? await $.fs.read(kept.path) : undefined
+      if (now !== kept.after) return say('The list changed after the clear, so Undo would lose that change. Nothing was put back.')
+      await $.fs.write(kept.path, kept.before)
+      await refresh($, true)
     }
     const move = (i: number, by: -1 | 1) => {
       const seen = seenAt(i)
@@ -1441,8 +1463,9 @@ export const register: Register = (on, options) => {
     const toggleTag = (tag: string) => async () => {
       await update($, filter, was => (was.includes(tag) ? was.filter(t => t !== tag) : [...was, tag]))
     }
-    // Hover reveals the row's Skip and Start controls where a surface has a pointer.
-    const canHover = !isTerminal
+    // Hover reveals ▶ and ⋯ only in the desktop app. VS Code ignores hover and mobile has none, so there,
+    // as in the terminal, ⋯ stays on every row and Start is one of the actions it opens.
+    const canHover = e.surface === 'desktop'
     const mark = (state: TodoState) => GLYPH[state]
     const open = new Set(await read($, expanded))
     const isOpen = (item: TodoItem, id: string) => open.has(noteKey(item, id === 'now'))
@@ -1463,155 +1486,155 @@ export const register: Register = (on, options) => {
         isAllOpen ? keys.filter(key => !allKeys.includes(key)) : [...new Set([...keys, ...allKeys])],
       )
     }
+    const isMenuShown = await read($, isMenuOpen)
+    /** A ⋯ menu entry: its action done, the menu closes. */
+    const fromMenu = (act: () => Promise<unknown>) => async () => {
+      await update($, isMenuOpen, () => false)
+      await act()
+    }
+    const showsHelp = await read($, isHelpOpen)
+    const clearedCount = await read($, cleared)
     /**
-     * A tag as a button: coloured `#tag` in the terminal. A desktop draws its own native button
-     * and leaves the label uncoloured, so there a thin blue border carries it, with
-     * no padding of its own, as the button pads itself. `single`, not `round`: a desktop draws
-     * `round` with a fixed radius, a capsule at this height. In the filter row it ends in ✕, as
-     * a press there removes it.
+     * A tag as a button. The terminal colours it blue (`ide`): there blue means a tag and nothing else. A
+     * desktop draws its own native button and leaves the label uncoloured, so there it is dim, at full
+     * strength under the pointer. In the filter row an active tag ends in ✕, as a press removes it, and on
+     * the desktop a thin border marks it.
      */
     const tagButton = (tag: string, key: string, isActive = false) => {
       const button = (
-        <Button key={key} plain onPress={toggleTag(tag)}>
-          <Text size="caption" color={TAG_COLOR}>{isActive ? `#${tag} ✕` : `#${tag}`}</Text>
+        <Button key={key} plain dimColor={!isTerminal && !isActive} onPress={toggleTag(tag)}>
+          <Text size="caption" color={isTerminal ? TAG_COLOR : undefined} bold={isTerminal && isActive}>
+            {isActive ? `#${tag} ✕` : `#${tag}`}
+          </Text>
         </Button>
       )
-      if (isTerminal) return button
+      if (isTerminal || !isActive) return button
       return (
-        <Box key={`${key}-chip`} borderStyle="single" borderColor={TAG_COLOR} paddingX={0} paddingY={0} flexShrink={0}>
+        <Box key={`${key}-chip`} borderStyle="single" paddingX={0} paddingY={0} flexShrink={0}>
           {button}
         </Box>
       )
     }
-    /**
-     * ⌕ Search, a toggle. Selected while the field shows: full strength, not dimmed, and on the desktop
-     * (which draws the label itself, uncoloured) a thin border, as a tag's, in the text colour.
-     */
-    const showsHelp = await read($, isHelpOpen)
-    /** ⓘ Help, a toggle drawn as ⌕ Search is: selected while its section shows. */
-    const helpToggle = () => {
+    /** A header control: ⌕ or ⋯, full strength while what it opens shows. */
+    const headerToggle = (key: string, glyph: string, label: string, isOn: boolean, onPress: () => Promise<void>, hotkey?: string) => {
       const button = (
-        <Button key="todo-help" plain dimColor={!showsHelp} onPress={async () => void (await update($, isHelpOpen, was => !was))}>
-          <Text bold={isTerminal && showsHelp}>ⓘ Help</Text>
+        <Button key={key} label={label} plain dimColor={!isOn} hotkey={hotkey} onPress={onPress}>
+          <Text bold={isTerminal && isOn}>{glyph}</Text>
         </Button>
       )
-      if (isTerminal || !showsHelp) return button
+      if (isTerminal || !isOn) return button
       return (
-        <Box key="todo-help-chip" borderStyle="single" paddingX={0} paddingY={0} flexShrink={0}>
+        <Box key={`${key}-chip`} borderStyle="single" paddingX={0} paddingY={0} flexShrink={0}>
           {button}
-        </Box>
-      )
-    }
-    const searchToggle = () => {
-      const button = (
-        <Button
-          key="todo-search-open"
-          plain
-          dimColor={!showsSearch}
-          onPress={showsSearch ? closeSearch : async () => void (await update($, isSearchOpen, () => true))}
-        >
-          <Text bold={isTerminal && showsSearch}>⌕ Search</Text>
-        </Button>
-      )
-      if (isTerminal || !showsSearch) return button
-      return (
-        <Box key="todo-search-open-chip" borderStyle="single" paddingX={0} paddingY={0} flexShrink={0}>
-          {button}
-        </Box>
-      )
-    }
-    /**
-     * The line of tag buttons under a title; none where the item has no tags. On the desktop a small
-     * gap above it keeps the outlined tags off the title, a fraction of a line, less than `xs`; the
-     * terminal's next line is gap enough.
-     */
-    const tagLine = (item: TodoItem, id: string) => {
-      const own = tagsOf(item)
-      if (own.length === 0) return undefined
-      return (
-        <Box key={`todo-tags-${id}`} flexDirection="row" gap="xs" flexWrap="wrap" marginTop={isTerminal ? 0 : TAG_LINE_GAP}>
-          {own.map(tag => tagButton(tag, `todo-tag-${id}-${tag}`))}
         </Box>
       )
     }
     /** Outlined triangles: light enough at body size, and they sit centred on the line. */
     const triangle = (isDown: boolean) => (isDown ? '▽' : '▷')
     /**
-     * The description under a title: ▷ and its first line cut short, or, toggled open, ▽ and every
-     * line wrapped to the pane's width. The toggle starts the description's line, not the title's:
-     * a Button can't sit inside a Text, so beside a wrapped title it would leave the last word.
-     * Here it is in one place on every row, next to what it opens.
+     * The line under a title: ▷ and the description's first line cut short, then the item's tags. Toggled
+     * open, ▽ and the tags, the description whole under it. The toggle is its own button, never the title
+     * or the description: a Button draws on one line.
      */
-    const description = (item: TodoItem, id: string) => {
+    const metaLine = (item: TodoItem, id: string) => {
       const first = firstNote(item)
-      if (first === undefined) return undefined
-      const isShown = isOpen(item, id)
+      const own = tagsOf(item)
+      if (first === undefined && own.length === 0) return undefined
+      const isShown = first !== undefined && isOpen(item, id)
       return (
-        <Box flexDirection="row" alignItems="flex-start">
-          {/* Pulled back on the desktop, so ▷ lines up with the title's number above it. */}
-          <Box flexShrink={0} marginLeft={isTerminal ? 0 : DESKTOP_BUTTON_INSET}>
-            <Button key={`todo-notes-${id}`} plain dimColor onPress={toggleNotes(item, id)}>
-              {/* A space after: the gap from the text. */}
-              <Text size="caption">{`${triangle(isShown)} `}</Text>
-            </Button>
-          </Box>
-          {/* minWidth 0, so a one-line description is cut at the pane's edge, with its ellipsis. */}
-          <Box flexShrink={1} minWidth={0} flexDirection="column">
-            {isShown ? (
-              <Markdown key={`todo-note-${id}`} text={notesMarkdown(item)} dimColor />
-            ) : (
-              <Text size="caption" dimColor wrap="truncate-end">
-                {first}
-              </Text>
+        <Box key={`todo-meta-${id}`} flexDirection="column">
+          <Box flexDirection="row" alignItems="flex-start">
+            {first !== undefined && (
+              // Pulled back on the desktop, so ▷ lines up with the title above it.
+              <Box flexShrink={0} marginLeft={isTerminal ? 0 : DESKTOP_BUTTON_INSET}>
+                <Button key={`todo-notes-${id}`} label={isShown ? 'Hide notes' : 'Show notes'} plain dimColor onPress={toggleNotes(item, id)}>
+                  {/* A space after: the gap from the text, and more to press in the terminal. */}
+                  <Text size="caption">{`${triangle(isShown)} `}</Text>
+                </Button>
+              </Box>
+            )}
+            {first !== undefined && !isShown && (
+              // minWidth 0, so the line is cut at the pane's edge with its ellipsis, the tags kept.
+              <Box flexShrink={1} minWidth={0}>
+                <Text size="caption" dimColor wrap="truncate-end">
+                  {first}
+                </Text>
+              </Box>
+            )}
+            {own.length > 0 && (
+              <Box
+                key={`todo-tags-${id}`}
+                flexDirection="row"
+                gap={isTerminal ? 1 : 'xs'}
+                flexWrap="wrap"
+                flexShrink={first !== undefined && !isShown ? 0 : 1}
+                marginLeft={first !== undefined && !isShown ? (isTerminal ? 1 : 'xs') : 0}
+              >
+                {own.map(tag => tagButton(tag, `todo-tag-${id}-${tag}`))}
+              </Box>
             )}
           </Box>
+          {isShown && <Markdown key={`todo-note-${id}`} text={notesMarkdown(item)} dimColor />}
         </Box>
       )
     }
-    // Where the surface draws an Svg (the desktop app), the bar is ours, so its empty
-    // track always shows; elsewhere the surface's own Progress.
-    // The terminal's own Progress takes several lines; there a one-line bar, the figure beside it.
+    /** The terminal's rule under a group's title: a dim line as wide as the pane. */
+    const rule = (key: string) =>
+      isTerminal ? (
+        <Text key={key} dimColor wrap="truncate-end">
+          {'─'.repeat(Math.max(8, e.props.bodyColumns ?? 40))}
+        </Text>
+      ) : Svg !== undefined ? (
+        <Svg key={key} source={HAIRLINE} alt="" height={1} />
+      ) : undefined
+    // Where the surface draws an Svg (the desktop app), the bar is ours, so its empty track always shows;
+    // the terminal, one line of heavy rules; elsewhere the surface's own Progress. The figure sits at the
+    // trailing edge, on the bar's line.
+    const progressLabel = `${done} of ${counted} done`
     const progressLine = () => {
-      const label = `${done} of ${counted} done`
-      // The bar takes the width the figure leaves; the figure sits at the trailing edge.
-      const width = Math.max(8, (e.props.bodyColumns ?? 40) - label.length - 3)
+      const width = Math.max(8, (e.props.bodyColumns ?? 40) - progressLabel.length - 3)
       const filled = Math.round((done / Math.max(1, counted)) * width)
       return (
         <Box flexDirection="row" justifyContent="space-between">
           <Text>
-            {/* One heavy line, the track as thick as the filled part. */}
             <Text color="success">{'━'.repeat(filled)}</Text>
             <Text dimColor>{'━'.repeat(width - filled)}</Text>
           </Text>
-          <Text dimColor tabular>{label}</Text>
+          <Text dimColor tabular>{progressLabel}</Text>
         </Box>
       )
     }
     const progress =
       counted > 0 &&
       (isTerminal ? progressLine() : Svg !== undefined ? (
-        <Box flexDirection="column" gap="xs">
-          <Text size="caption" dimColor tabular>{`${done} of ${counted} done`}</Text>
-          <Svg source={progressSvg(done / Math.max(1, counted))} alt={`${done} of ${counted} done`} height={6} />
+        <Box flexDirection="row" alignItems="center" gap="sm">
+          <Box flexGrow={1} flexShrink={1} minWidth={0}>
+            <Svg source={progressSvg(done / Math.max(1, counted))} alt={progressLabel} height={4} />
+          </Box>
+          <Box flexShrink={0}>
+            <Text size="caption" dimColor tabular>{progressLabel}</Text>
+          </Box>
         </Box>
       ) : (
-        <Progress label="Progress" value={done} max={counted} valueText={`${done} of ${counted} done`} color="success" />
+        <Progress label="Progress" value={done} max={counted} valueText={progressLabel} color="success" />
       ))
 
     // With nothing current, why: the first item waiting on a question, or how many are.
     const questions = current.items.flatMap((item, i) => (item.state === '?' ? [i] : []))
     const questionNote =
       questions.length === 0 ? '' : questions.length === 1 ? ` · todo ${current.items[questions[0]!]!.id ?? '·'} has a question` : ` · ${questions.length} questions`
+    const upNextAt = current.items.findIndex(item => item.state === ' ' || item.state === '/')
     // The desktop app's minimized pane: a glance, no controls (clicks may not reach it).
     if (e.props.placement === 'widget') {
       const nowItem = current.items[now]
-      const upNext = current.items.find(item => item.state === ' ' || item.state === '/')
+      const upNext = current.items[upNextAt]
       return (
         <Box flexDirection="column" gap="xs">
           {current.error && <Text color="error">{current.error}</Text>}
           {nowItem ? (
-            <Text weight="semibold">
-              {mark('*')} <Text dimColor tabular>{idLabel(nowItem)}</Text>{nowItem.text}
+            <Text weight="semibold" color="claude">
+              {`${mark('*')} ${nowItem.text}`}
+              <Text dimColor tabular weight="regular">{idTag(nowItem)}</Text>
             </Text>
           ) : (
             <Text dimColor>{`Nothing in progress${questionNote}`}</Text>
@@ -1635,29 +1658,66 @@ export const register: Register = (on, options) => {
       if (moved.exitCode !== 0) void $.ui.toast(`Couldn’t move it: ${moved.stderr.trim()}`)
       await refresh($, true)
     }
+    const openCount = current.items.filter(item => !isClosed(item.state)).length
+    /** Every tag in the list, in the order they first show; the active ones first. */
+    const allTags = [...new Set(current.items.flatMap(tagsOf))]
+    const offered = [...tags, ...allTags.filter(tag => !tags.includes(tag))].slice(0, MAX_TAG_CHIPS)
+    /** A ⋯ menu row: the entry, then a dim hint or mark at its trailing edge. */
+    const menuRow = (key: string, label: string, onPress: () => Promise<unknown>, hint?: string, hintColor?: 'success') => (
+      <Box key={`${key}-row`} flexDirection="row" justifyContent="space-between" alignItems="center" gap="sm">
+        <Button key={key} plain onPress={fromMenu(onPress)}>
+          {label}
+        </Button>
+        {hint !== undefined && (
+          <Text size="caption" dimColor={hintColor === undefined} color={hintColor} tabular>
+            {hint}
+          </Text>
+        )}
+      </Box>
+    )
     return (
       <Box flexDirection="column" gap="sm">
-        {/* Header: whose list it is, and the file. */}
-        <Box flexDirection="row" justifyContent="space-between" alignItems="flex-start">
-          {/* What the pane is, and where: the engine draws no title while it is the only pane. */}
-          <Box flexShrink={1}>
-            <Text size="heading" weight="semibold" bold>
-              {current.folder ? `TODO: ${current.folder}` : 'TODO'}
-            </Text>
-          </Box>
-          {current.path && (
-            <Box flexDirection="row" gap="sm" flexShrink={0}>
-              {/* Opens the search field just below, and stays selected while it shows; a press again closes it. */}
-              {total > 0 && searchToggle()}
-              {helpToggle()}
-              <Button key="todo-open" plain dimColor onPress={async () => void (await runCommand($, 'open'))}>
-                ↗ Open File
-              </Button>
+        {/* Header: whose list it is and what is open, then ⌕ and ⋯. The engine draws no title while it is the only pane. */}
+        <Box flexDirection="column" gap="xs">
+          <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap="sm">
+            <Box flexShrink={1} minWidth={0}>
+              <Text weight="semibold" bold wrap="truncate-end">
+                {current.folder ? `TODO: ${current.folder}` : 'TODO'}
+                {total > 0 && <Text dimColor weight="regular" bold={false}>{` · ${openCount} open`}</Text>}
+              </Text>
             </Box>
-          )}
+            {current.path && (
+              <Box flexDirection="row" gap="sm" flexShrink={0}>
+                {total > 0 &&
+                  headerToggle(
+                    'todo-search-open',
+                    '⌕',
+                    'Search',
+                    showsSearch,
+                    showsSearch ? closeSearch : async () => void (await update($, isSearchOpen, () => true)),
+                    '/',
+                  )}
+                {headerToggle('todo-menu', '⋯', 'More', isMenuShown, async () => void (await update($, isMenuOpen, was => !was)))}
+              </Box>
+            )}
+          </Box>
+          {total > 0 && progress}
         </Box>
         {current.error && <Text color="error">{current.error}</Text>}
-        {/* Help, under the header's ⓘ Help: the same text /todo help prints. */}
+
+        {/* ⋯: what acts on the list as a whole, in place under the header. */}
+        {isMenuShown && current.path && (
+          <Box key="todo-menu-block" flexDirection="column" borderStyle="round" borderDimColor paddingX={1}>
+            {total > 1 && !isFiltering && menuRow('todo-sort', sorting ? 'Stop reordering' : 'Reorder…', toggleSort, '▲▼')}
+            {allKeys.length > 0 && menuRow('todo-expand', isAllOpen ? 'Collapse notes' : 'Expand notes', toggleAll)}
+            {closed > 0 && menuRow('todo-hide', 'Hide done', async () => void (await update($, hideDone, was => !was)), hiding ? '✓' : undefined, hiding ? 'success' : undefined)}
+            {closed > 0 && menuRow('todo-clear', 'Clear done…', ask({}), String(closed))}
+            {menuRow('todo-open', 'Open file', async () => void (await runCommand($, 'open')), '↗')}
+            {menuRow('todo-help', 'Help & shortcuts', async () => void (await update($, isHelpOpen, was => !was)), showsHelp ? '✓' : undefined, showsHelp ? 'success' : undefined)}
+          </Box>
+        )}
+
+        {/* Help, opened from ⋯: the same text /todo help prints. */}
         {showsHelp && (
           <Box key="todo-help-block" flexDirection="column" borderStyle="round" borderDimColor paddingX={1}>
             {HELP.join('\n').split('\n').map((line, n) => (
@@ -1667,10 +1727,10 @@ export const register: Register = (on, options) => {
             ))}
           </Box>
         )}
-        {/* Search and the tag filter: one block, under the header's ⌕ Search. */}
+
+        {/* Search and the tag filter: one block, under the header's ⌕. */}
         {total > 0 && showsSearch && (
-          // A blank line after it in the terminal sets it apart from the NOW card or the progress bar.
-          <Box key="todo-search-block" flexDirection="column" gap="xs" marginBottom={isTerminal ? 1 : 0}>
+          <Box key="todo-search-block" flexDirection="column" gap="xs">
             {/* The terminal draws an empty field as dim text alone; a border shows it is one, ✕ inside it. */}
             <Box
               key="todo-search-row"
@@ -1682,7 +1742,7 @@ export const register: Register = (on, options) => {
               <Box flexGrow={1} flexShrink={1}>
                 <Input
                   key={`todo-search-${searchCleared}`}
-                  placeholder="Search"
+                  placeholder="Search tasks and notes"
                   submitLabel="Search"
                   value={query}
                   onInput={async (value: string) => void (await update($, search, () => value))}
@@ -1694,6 +1754,7 @@ export const register: Register = (on, options) => {
                 <Box flexShrink={0}>
                   <Button
                     key="todo-search-clear"
+                    label="Clear search"
                     plain
                     dimColor
                     onPress={async () => {
@@ -1706,304 +1767,25 @@ export const register: Register = (on, options) => {
                 </Box>
               )}
             </Box>
-            {tags.length > 0 && (
+            {offered.length > 0 && (
               // Two cells between tags in the terminal, so each ✕ sits with its own tag.
               <Box key="todo-filter-row" flexDirection="row" gap={isTerminal ? 'md' : 'xs'} flexWrap="wrap" alignItems="center">
                 <Text size="caption" dimColor>Filter:</Text>
-                {tags.map(tag => tagButton(tag, `todo-filter-${tag}`, true))}
+                {offered.map(tag => tagButton(tag, tags.includes(tag) ? `todo-filter-${tag}` : `todo-offer-${tag}`, tags.includes(tag)))}
               </Box>
             )}
           </Box>
         )}
 
-        {/* What is being worked on now; search and filter leave it be. */}
-        {nowItem && (
-          <Box flexDirection="column" borderStyle="round" borderColor="claude" paddingX={1}>
-            <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap="sm">
-              {/* Its group beside NOW, as strong as NOW, as the card sits apart from the group's heading; a long one is cut, not the title. */}
-              <Box flexShrink={1} minWidth={0}>
-                <Text size="caption" color="claude" weight="semibold" wrap="truncate-end">
-                  NOW
-                  {nowItem.group !== undefined && ` • ${nowItem.group}`}
-                </Text>
-              </Box>
-              <Button key="todo-now-done" plain onPress={set(now, () => 'x')}>
-                {/* A control, not a status: plain words, the accent colour. */}
-                <Text size="caption" color="claude">
-                  ✓ Mark Done
-                </Text>
-              </Button>
-            </Box>
-            {/* Its number, as the list and the /todo commands give it. */}
-            <Box flexDirection="row" alignItems="flex-start">
-              <Box flexShrink={1}>
-                <Text weight="semibold">
-                  <Text dimColor tabular>{idLabel(nowItem)}</Text>
-                  {nowItem.text}
-                </Text>
-              </Box>
-            </Box>
-            {description(nowItem, 'now')}
-            {tagLine(nowItem, 'now')}
-          </Box>
-        )}
-
-        {!nowItem && questions.length > 0 && (
-          <Text key="todo-now-none" size="caption" dimColor>{`Nothing current${questionNote}`}</Text>
-        )}
-
-        {/* How far along, and what to do with the list as a whole. */}
-        {total > 0 && (
-          <Box flexDirection="column" gap="xs">
-            {progress}
-            {/* Pulled back by the desktop's button inset, so ∇ Expand All lines up with the text above. */}
-            <Box key="todo-actions" flexDirection="row" gap="sm" flexWrap="wrap" marginLeft={isTerminal ? 0 : DESKTOP_BUTTON_INSET}>
-              {sorting && (
-                <Button key="todo-sort" variant="primary" onPress={toggleSort}>
-                  ✓ Done
-                </Button>
-              )}
-              {!sorting && total > 1 && !isFiltering && (
-                <Button key="todo-sort" plain dimColor onPress={toggleSort}>
-                  ⇅ Sort
-                </Button>
-              )}
-              {!sorting && allKeys.length > 0 && (
-                <Button key="todo-expand" plain dimColor onPress={toggleAll}>
-                  {isAllOpen ? `${triangle(false)} Collapse All` : `${triangle(true)} Expand All`}
-                </Button>
-              )}
-              {!sorting && closed > 0 && (
-                <Button key="todo-hide" plain dimColor onPress={async () => void (await update($, hideDone, was => !was))}>
-                  {hiding ? '◉ Show Done' : '◌ Hide Done'}
-                </Button>
-              )}
-              {!sorting && closed > 0 && (
-                <Button key="todo-clear" plain dimColor onPress={ask({})}>
-                  ✕ Clear Done…
-                </Button>
-              )}
-            </Box>
-            {/* The question, asked in place: nothing is removed without an answer. */}
-            {asking && !sorting && doneIn(asking.group) > 0 && (
-              <Box flexDirection="column" borderStyle="round" paddingX={1} gap="xs">
-                <Text size="caption">
-                  {`Clear ${doneIn(asking.group)} done${asking.group ? ` in ${groupName(asking.group)}` : ''}? This can’t be undone.`}
-                </Text>
-                <Box flexDirection="row" gap="sm" flexWrap="wrap">
-                  <Button key="todo-clear-all" plain onPress={clear(asking, 0)}>
-                    <Text size="caption" color="error">All</Text>
-                  </Button>
-                  {doneIn(asking.group) > KEEP && (
-                    <Button key="todo-clear-keep" plain onPress={clear(asking, KEEP)}>
-                      <Text size="caption" color="claude">{`Keep Last ${KEEP}`}</Text>
-                    </Button>
-                  )}
-                  <Button key="todo-clear-cancel" plain dimColor onPress={async () => void (await update($, clearing, () => null))}>
-                    <Text size="caption">Cancel</Text>
-                  </Button>
-                </Box>
-              </Box>
-            )}
-          </Box>
-        )}
-
-        {current.path && total === 0 && !current.error && (
-          <Box flexDirection="column" gap="xs">
-            <Text dimColor>No items yet. Add one below.</Text>
-            {current.oldLists && (
-              <Box flexDirection="column" gap="xs">
-                <Text size="caption" dimColor>Lists kept per branch before; move one here:</Text>
-                {current.oldLists.slice(0, 5).map(path => (
-                  <Button key={`todo-old-${path}`} plain onPress={moveOld(path)}>
-                    <Text size="caption" color="claude">{`↘ ${baseName(path).replace(/\.md$/, '').replaceAll('__', '/')}`}</Text>
-                  </Button>
-                ))}
-              </Box>
-            )}
-          </Box>
-        )}
-
-        {sections(current).map((section, at) => {
-          // Names the group by its place, not its name, so a long heading makes no long key.
-          const place = section.group === undefined || section.group === LOOSE ? 'loose' : String(current.groups.indexOf(section.group))
-          // Hover reveals hang on keyed Boxes, never on a hover scope: the desktop app draws a reveal under a
-          // hovered keyed Box, but none by scope (checked live, Claude.app 18.57950).
-          const headKey = `todo-head-${place}`
-          const shown = section.rows.filter(row => shows(row.item))
-          // Above the first heading there is no title to say "No match here" under.
-          if (isFiltering && section.title === undefined && shown.length === 0) return undefined
-          const visible = shown.filter(row => !(hiding && !sorting && isClosed(row.item.state)))
-          const hidden = shown.length - visible.length
-          // Search and sorting open every group while on: a match or a move is never out of sight.
-          const canFold = section.group !== undefined && !isFiltering && !sorting
-          const isFolded = canFold && folded.has(section.group!)
-          return (
-            // A line above each group in the terminal. On the desktop the pane's own gap spaces its parts,
-            // so the first group takes nothing more and each later one a step, to part it from the one above.
-            <Box key={`todo-group-${section.group === LOOSE ? 'ungrouped' : section.title ?? ''}`} flexDirection="column" marginTop={isTerminal ? 1 : at > 0 ? 'sm' : 0}>
-              {section.title !== undefined && (
-                // A little air under the subtitle where the surface has sub-line spacing.
-                <Box
-                  flexDirection="row"
-                  justifyContent="space-between"
-                  alignItems="flex-start"
-                  marginBottom={isFolded || isTerminal ? 0 : 'xs'}
-                  key={headKey}
-                >
-                  <Box flexDirection="row" alignItems="flex-start" flexShrink={1} minWidth={0}>
-                    {/* The triangle alone is the button: beside a wrapped title it keeps its place.
-                        Pulled back on the desktop, so it lines up with the boxes below. */}
-                    <Box flexShrink={0} marginLeft={isTerminal ? 0 : DESKTOP_BUTTON_INSET}>
-                      {canFold ? (
-                        <Button key={`todo-fold-${place}`} plain dimColor onPress={fold(section.group!, !isFolded)}>
-                          {/* A space after: the gap from the title, and more to press in the terminal. */}
-                          <Text>{`${triangle(!isFolded)} `}</Text>
-                        </Button>
-                      ) : (
-                        // Held open: the same triangle, still, so the title doesn't move.
-                        <Text dimColor>{`${triangle(true)} `}</Text>
-                      )}
-                    </Box>
-                    <Box flexDirection="column" flexShrink={1} minWidth={0}>
-                      {/* The terminal draws no sizes: the name stands out by colour, the summary stays quiet. */}
-                      <Text weight="semibold" bold={isTerminal} color={isTerminal ? undefined : 'subtle'}>
-                        {section.title}
-                      </Text>
-                      <Text key={`todo-sub-${place}`} size="caption" dimColor tabular wrap="truncate-end">
-                        {subtitle(section.rows, shown, hidden)}
-                      </Text>
-                    </Box>
-                  </Box>
-                  {canHover && !sorting && !isFiltering && doneIn(section.group) > 0 && (
-                    <Box flexShrink={0} display="none" hover={{ display: 'flex' }}>
-                      <Button key={section.group === LOOSE ? 'todo-clear-ungrouped' : `todo-clear-group-${section.title}`} plain onPress={ask({ group: section.group })}>
-                        <Text size="caption" color="claude">✕ Clear Done</Text>
-                      </Button>
-                    </Box>
-                  )}
-                </Box>
-              )}
-              {section.title === undefined && hidden > 0 && (
-                <Text size="caption" dimColor italic>
-                  {`${hidden} done hidden`}
-                </Text>
-              )}
-              {!isFolded &&
-                visible.map(({ item, i }, n) => {
-                const key = rowKey(item, i)
-                const isDone = isClosed(item.state)
-                const isSkipped = item.state === '-'
-                // The current item is shown in the NOW card; here it only keeps its place.
-                const isNow = item.state === '*'
-                return (
-                  // Two columns: the box, then the text, whose wrapped lines stay clear of it. On the desktop a
-                  // small gap above each row but the first keeps one row's tags off the next one's title.
-                  <Box
-                    key={`todo-row-${key}`}
-                    flexDirection="row"
-                    alignItems="flex-start"
-                    marginTop={!isTerminal && n > 0 ? 'xs' : 0}
-                  >
-                    {/* The box's button pulled back by the desktop's inset, in line with the text above. */}
-                    <Box width={3} flexShrink={0} marginLeft={isTerminal ? 0 : DESKTOP_BUTTON_INSET}>
-                      <Button key={`todo-${key}`} plain dimColor={isDone} onPress={set(i, state => TICK[state])}>
-                        {GLYPH[item.state]}
-                      </Button>
-                    </Box>
-                    {/* minWidth 0: else a one-line description holds the column at its full length, so the
-                        title can't wrap and both run past the pane's edge. */}
-                    <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="column">
-                      {/* The current item stays at full strength; only done items fade. */}
-                      {/* On the desktop the smaller "in progress" sits on the title's last line, not its top. */}
-                      <Box key={`todo-title-${key}`} flexDirection="row" alignItems={isTerminal ? 'flex-start' : 'flex-end'}>
-                        <Box flexShrink={1}>
-                          <Text dimColor={isDone} weight={isNow ? 'semibold' : undefined}>
-                            <Text dimColor tabular>{idLabel(item)}</Text>
-                            {isSkipped ? <Text strikethrough>{item.text}</Text> : item.text}
-                          </Text>
-                        </Box>
-                        {isNow && (
-                          <Box flexShrink={0}>
-                            <Text size="caption" color="claude">{' in progress'}</Text>
-                          </Box>
-                        )}
-                      </Box>
-                      {!sorting && canHover && openRow === key && (
-                        // A card under the title, a light border round it: every state, the item's own dimmed, then
-                        // ✎ Edit; ✕ at its right edge, where ⋯ stood, as ⋯ hides while it is open.
-                        <Box
-                          key={`todo-bar-${key}`}
-                          flexDirection="row"
-                          justifyContent="space-between"
-                          alignItems="center"
-                          gap="sm"
-                          borderStyle="single"
-                          borderDimColor
-                          paddingX="sm"
-                          paddingY="xs"
-                          marginTop="xs"
-                          marginBottom="xs"
-                        >
-                          <Box flexDirection="row" flexWrap="wrap" gap="sm" alignItems="center" flexShrink={1} minWidth={0}>
-                            {TOOLBAR_STATES.map(({ state, word, label }) =>
-                              // The item's own state is there, dimmed, but no button: nothing to change to.
-                              item.state === state ? (
-                                <Text size="caption" dimColor>{`${GLYPH[state]} ${label}`}</Text>
-                              ) : (
-                                <Button key={`todo-bar-${key}-${word}`} plain onPress={thenClose(set(i, () => state))}>
-                                  <Text size="caption">{`${GLYPH[state]} ${label}`}</Text>
-                                </Button>
-                              ),
-                            )}
-                            <Text size="caption" dimColor>·</Text>
-                            <Button key={`todo-edit-${key}`} plain onPress={thenClose(edit(i))}>
-                              <Text size="caption">✎ Edit</Text>
-                            </Button>
-                          </Box>
-                          <Box flexShrink={0}>
-                            <Button key={`todo-bar-close-${key}`} label="Close" plain dimColor onPress={setToolbar(null)}>
-                              <Text>✕</Text>
-                            </Button>
-                          </Box>
-                        </Box>
-                      )}
-                      {description(item, key)}
-                      {tagLine(item, key)}
-                    </Box>
-                    {sorting && (
-                      <Box flexDirection="row" gap="xs" flexShrink={0}>
-                        <Button key={`todo-up-${key}`} plain dimColor={i === 0} onPress={move(i, -1)}>
-                          ▲
-                        </Button>
-                        <Button key={`todo-down-${key}`} plain dimColor={i === total - 1} onPress={move(i, 1)}>
-                          ▼
-                        </Button>
-                      </Box>
-                    )}
-                    {!sorting && canHover && openRow !== key && (
-                      // ⋯ on hover opens the row's toolbar; gone while it is open, its ✕ in the same place.
-                      <Box flexShrink={0} height={1} display="none" hover={{ display: 'flex' }}>
-                        <Button key={`todo-more-${key}`} label="More" plain dimColor onPress={setToolbar(key)}>
-                          <Text>⋯</Text>
-                        </Button>
-                      </Box>
-                    )}
-                  </Box>
-                )
-              })}
-            </Box>
-          )
-        })}
-
+        {/* Add: at the top, where a new task is thought of. Gone while reordering. */}
         {current.path && !sorting && (
-          <Box key="todo-add-row" marginTop={isTerminal ? 1 : 'xs'} flexDirection="column" width="100%">
+          <Box key="todo-add-row" flexDirection="column" width="100%">
             {/* A new key after each add empties the field. */}
             <Input
               key={`todo-add-${added}`}
               // The terminal draws an empty field as dim text alone, like a note; the label marks it as a field.
-              label={isTerminal ? 'Add' : undefined}
-              placeholder="[@group] New task"
+              label={isTerminal ? 'Add Task' : undefined}
+              placeholder="@group Add a task · #tag"
               submitLabel="Add Task"
               onSubmit={async (value: string) => {
                 const text = value.trim()
@@ -2018,12 +1800,265 @@ export const register: Register = (on, options) => {
             />
           </Box>
         )}
+
+        {/* Reordering: what the arrows do, and Done to stop. */}
+        {sorting && (
+          <Box key="todo-sort-bar" flexDirection="row" justifyContent="space-between" alignItems="center" gap="sm">
+            <Text size="caption" dimColor>Reordering · ▲▼ cross groups</Text>
+            <Button key="todo-sort-done" variant="primary" onPress={toggleSort}>
+              Done
+            </Button>
+          </Box>
+        )}
+
+        {/* The question, asked in place: nothing is removed without an answer. */}
+        {asking && !sorting && doneIn(asking.group) > 0 && (
+          <Box key="todo-clear-ask" flexDirection="column" borderStyle="round" borderDimColor paddingX={1} gap="xs">
+            <Text size="caption">
+              {`Clear ${doneIn(asking.group)} done ${doneIn(asking.group) === 1 ? 'item' : 'items'}${asking.group ? ` in ${groupName(asking.group)}` : ''}?`}
+            </Text>
+            <Box flexDirection="row" gap="sm" flexWrap="wrap" alignItems="center">
+              <Button key="todo-clear-all" onPress={clear(asking, 0)}>
+                Clear all
+              </Button>
+              {doneIn(asking.group) > KEEP && (
+                <Button key="todo-clear-keep" plain onPress={clear(asking, KEEP)}>
+                  {`Keep last ${KEEP}`}
+                </Button>
+              )}
+              <Button key="todo-clear-cancel" plain dimColor onPress={async () => void (await update($, clearing, () => null))}>
+                Cancel
+              </Button>
+            </Box>
+          </Box>
+        )}
+        {clearedCount !== null && !asking && (
+          <Box key="todo-undo-bar" flexDirection="row" justifyContent="space-between" alignItems="center" gap="sm">
+            <Text size="caption" dimColor>{`Cleared ${clearedCount} done ${clearedCount === 1 ? 'item' : 'items'}`}</Text>
+            <Box flexDirection="row" gap="sm" flexShrink={0}>
+              <Button key="todo-undo" plain onPress={undoClear}>
+                <Text color={isTerminal ? 'claude' : undefined} bold={isTerminal}>Undo</Text>
+              </Button>
+              <Button key="todo-undo-dismiss" label="Dismiss" plain dimColor onPress={async () => void (await update($, cleared, () => null))}>
+                ✕
+              </Button>
+            </Box>
+          </Box>
+        )}
+
+        {/* What is being worked on now; search and filter leave it be. */}
+        {nowItem && (
+          <Box key="todo-now" flexDirection="column" borderStyle="round" borderColor="claude" paddingX={1}>
+            <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap="sm">
+              {/* Its group beside NOW; a long one is cut, not the title. */}
+              <Box flexShrink={1} minWidth={0}>
+                <Text size="caption" color="claude" weight="semibold" bold={isTerminal} wrap="truncate-end">
+                  NOW
+                  {nowItem.group !== undefined && ` · ${nowItem.group}`}
+                </Text>
+              </Box>
+              <Box flexShrink={0}>
+                <Button key="todo-now-done" variant="primary" onPress={set(now, () => 'x')}>
+                  Done
+                </Button>
+              </Box>
+            </Box>
+            <Text weight="semibold" bold={isTerminal}>
+              {nowItem.text}
+              <Text size="caption" dimColor tabular weight="regular" bold={false}>{idTag(nowItem)}</Text>
+            </Text>
+            {metaLine(nowItem, 'now')}
+          </Box>
+        )}
+
+        {!nowItem && total > 0 && (questions.length > 0 || upNextAt >= 0) && (
+          <Box key="todo-now-none" flexDirection="row" justifyContent="space-between" alignItems="center" gap="sm">
+            <Box flexShrink={1} minWidth={0}>
+              <Text size="caption" dimColor wrap="truncate-end">{`Nothing in progress${questionNote}`}</Text>
+            </Box>
+            {upNextAt >= 0 && !sorting && (
+              <Box flexShrink={0}>
+                <Button key="todo-start-next" plain onPress={set(upNextAt, () => '*')}>
+                  <Text size="caption" color={isTerminal ? 'claude' : undefined} bold={isTerminal}>Start next</Text>
+                </Button>
+              </Box>
+            )}
+          </Box>
+        )}
+
+        {current.path && total === 0 && !current.error && (
+          <Box key="todo-empty" flexDirection="column" gap="xs">
+            <Text weight="semibold" bold>No tasks yet</Text>
+            <Text size="caption" dimColor wrap="wrap">Add one above, or ask Claude: “add a todo to check the release notes”.</Text>
+            {current.oldLists && (
+              <Box flexDirection="column" gap="xs">
+                <Text size="caption" dimColor>Found lists from 0.7, kept per branch:</Text>
+                {current.oldLists.slice(0, 5).map(path => (
+                  <Button key={`todo-old-${path}`} plain onPress={moveOld(path)}>
+                    <Text size="caption" color={isTerminal ? 'claude' : undefined}>{`↘ Move ${baseName(path).replace(/\.md$/, '').replaceAll('__', '/')} here`}</Text>
+                  </Button>
+                ))}
+              </Box>
+            )}
+          </Box>
+        )}
+
+        {sections(current).map((section, at) => {
+          // Names the group by its place, not its name, so a long heading makes no long key.
+          const place = section.group === undefined || section.group === LOOSE ? 'loose' : String(current.groups.indexOf(section.group))
+          // Hover reveals hang on keyed Boxes, never on a hover scope: the desktop app draws a reveal under a
+          // hovered keyed Box, but none by scope (checked live, Claude.app 18.57950).
+          const headKey = `todo-head-${place}`
+          const shown = section.rows.filter(row => shows(row.item))
+          // Above the first heading there is no title to say "No match" beside.
+          if (isFiltering && section.title === undefined && shown.length === 0) return undefined
+          const visible = shown.filter(row => !(hiding && !sorting && isClosed(row.item.state)))
+          const hidden = shown.length - visible.length
+          // Search and sorting open every group while on: a match or a move is never out of sight.
+          const canFold = section.group !== undefined && !isFiltering && !sorting
+          const isFolded = canFold && folded.has(section.group!)
+          return (
+            // A line above each group in the terminal; on the desktop a step, to part it from the one above.
+            <Box key={`todo-group-${section.group === LOOSE ? 'ungrouped' : section.title ?? ''}`} flexDirection="column" marginTop={isTerminal ? 1 : at > 0 ? 'sm' : 0}>
+              {section.title !== undefined && (
+                <Box key={`${headKey}-block`} flexDirection="column" marginBottom={isFolded || isTerminal ? 0 : 'xs'}>
+                  <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap="sm" key={headKey}>
+                    <Box flexDirection="row" alignItems="flex-start" flexShrink={1} minWidth={0}>
+                      {/* The triangle alone is the button: a Button draws on one line, a long title wraps.
+                          Pulled back on the desktop, so it lines up with the glyphs below. */}
+                      <Box flexShrink={0} marginLeft={isTerminal ? 0 : DESKTOP_BUTTON_INSET}>
+                        {canFold ? (
+                          <Button key={`todo-fold-${place}`} label={isFolded ? 'Unfold group' : 'Fold group'} plain dimColor onPress={fold(section.group!, !isFolded)}>
+                            {/* A space after: the gap from the title, and more to press in the terminal. */}
+                            <Text>{`${triangle(!isFolded)} `}</Text>
+                          </Button>
+                        ) : (
+                          // Held open: the same triangle, still, so the title doesn't move.
+                          <Text dimColor>{`${triangle(true)} `}</Text>
+                        )}
+                      </Box>
+                      <Box flexShrink={1} minWidth={0}>
+                        <Text weight="semibold" bold={isTerminal}>
+                          {section.title}
+                        </Text>
+                      </Box>
+                    </Box>
+                    <Box flexDirection="row" gap="sm" flexShrink={0} alignItems="center">
+                      {canHover && !sorting && !isFiltering && doneIn(section.group) > 0 && (
+                        <Box flexShrink={0} display="none" hover={{ display: 'flex' }}>
+                          <Button key={section.group === LOOSE ? 'todo-clear-ungrouped' : `todo-clear-group-${section.title}`} plain dimColor onPress={ask({ group: section.group })}>
+                            <Text size="caption">Clear done</Text>
+                          </Button>
+                        </Box>
+                      )}
+                      <Text key={`todo-sub-${place}`} size="caption" dimColor tabular>
+                        {groupCount(section.rows, shown)}
+                      </Text>
+                    </Box>
+                  </Box>
+                  {rule(`todo-rule-${place}`)}
+                </Box>
+              )}
+              {!isFolded &&
+                visible.map(({ item, i }, n) => {
+                const key = rowKey(item, i)
+                const isDone = isClosed(item.state)
+                const isSkipped = item.state === '-'
+                // The current item also shows in the NOW card; here it keeps its place, in the accent colour.
+                const isNow = item.state === '*'
+                const isBarOpen = !sorting && openRow === key
+                return (
+                  // Two columns, then the trailing controls: the glyph, then the text, whose wrapped lines stay clear of it.
+                  <Box key={`todo-row-${key}`} flexDirection="column" marginTop={!isTerminal && n > 0 ? 'xs' : 0}>
+                    <Box flexDirection="row" alignItems="flex-start">
+                      {/* The glyph's button pulled back by the desktop's inset, in line with the text above. */}
+                      <Box width={2} flexShrink={0} marginLeft={isTerminal ? 0 : DESKTOP_BUTTON_INSET}>
+                        <Button key={`todo-${key}`} plain dimColor={isDone && item.state !== 'x'} onPress={set(i, state => TICK[state])}>
+                          <Text color={GLYPH_COLOR[item.state]}>{GLYPH[item.state]}</Text>
+                        </Button>
+                      </Box>
+                      {/* minWidth 0: else a one-line description holds the column at its full length. */}
+                      <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="column">
+                        <Text dimColor={isDone} color={isNow ? 'claude' : undefined} weight={isNow ? 'semibold' : undefined} bold={isTerminal && isNow}>
+                          {isSkipped ? <Text strikethrough>{item.text}</Text> : item.text}
+                          {item.state === '?' && <Text size="caption" color="warning" weight="regular" bold={false}>{' question'}</Text>}
+                          <Text size="caption" dimColor tabular weight="regular" bold={false}>{idTag(item)}</Text>
+                        </Text>
+                        {metaLine(item, key)}
+                      </Box>
+                      {sorting && (
+                        <Box flexDirection="row" gap="xs" flexShrink={0}>
+                          <Button key={`todo-up-${key}`} label="Move up" plain dimColor={i === 0} onPress={move(i, -1)}>
+                            ▲
+                          </Button>
+                          <Button key={`todo-down-${key}`} label="Move down" plain dimColor={i === total - 1} onPress={move(i, 1)}>
+                            ▼
+                          </Button>
+                        </Box>
+                      )}
+                      {!sorting && (
+                        // Desktop: ▶ and ⋯ on hover, ⋯ kept while its strip is open. Elsewhere ⋯ always.
+                        <Box
+                          flexShrink={0}
+                          flexDirection="row"
+                          gap="xs"
+                          height={1}
+                          {...(canHover && !isBarOpen ? { display: 'none' as const, hover: { display: 'flex' as const } } : {})}
+                        >
+                          {canHover && !isBarOpen && item.state !== '*' && (
+                            <Button key={`todo-start-${key}`} label="Start" plain dimColor onPress={set(i, () => '*')}>
+                              ▶
+                            </Button>
+                          )}
+                          <Button key={`todo-more-${key}`} label="More" plain dimColor={!isBarOpen} onPress={setToolbar(isBarOpen ? null : key)}>
+                            <Text bold={isTerminal && isBarOpen}>⋯</Text>
+                          </Button>
+                        </Box>
+                      )}
+                    </Box>
+                    {isBarOpen && (
+                      // The strip under the row: every state but the item's own, then ✎ Edit. ⋯ again closes it.
+                      <Box
+                        key={`todo-bar-${key}`}
+                        flexDirection="row"
+                        flexWrap="wrap"
+                        gap="sm"
+                        alignItems="center"
+                        marginLeft={2}
+                        marginTop={isTerminal ? 0 : 'xs'}
+                        marginBottom={isTerminal ? 0 : 'xs'}
+                        {...(isTerminal ? {} : { borderStyle: 'single' as const, borderDimColor: true, paddingX: 'sm' as const, paddingY: 'xs' as const })}
+                      >
+                        {TOOLBAR_STATES.filter(({ state }) => state !== item.state).map(({ state, word, label }) => (
+                          <Button key={`todo-bar-${key}-${word}`} plain onPress={thenClose(set(i, () => state))}>
+                            <Text size="caption">{`${GLYPH[state]} ${label}`}</Text>
+                          </Button>
+                        ))}
+                        <Button key={`todo-edit-${key}`} plain onPress={thenClose(edit(i))}>
+                          <Text size="caption" color={isTerminal ? TAG_COLOR : undefined}>✎ Edit</Text>
+                        </Button>
+                      </Box>
+                    )}
+                  </Box>
+                )
+              })}
+              {!isFolded && hidden > 0 && (
+                <Box key={`todo-hidden-${place}`} marginLeft={isTerminal ? 2 : 0}>
+                  <Button key={`todo-show-done-${place}`} plain dimColor onPress={async () => void (await update($, hideDone, () => false))}>
+                    <Text size="caption">{`✓ ${hidden} done · show`}</Text>
+                  </Button>
+                </Box>
+              )}
+            </Box>
+          )
+        })}
+
         <Text size="caption" dimColor>
           {sorting
             ? '▲ ▼ move a task; at a group’s edge it moves into the next group'
             : canHover
-            ? 'Click a box to tick it · ⋯ on a row for more · ⓘ Help'
-            : '/todo x 12 · ? / * - o · ⓘ Help'}
+            ? 'Click a circle to tick it · hover a row for ▶ and ⋯'
+            : '⋯ on a row for its actions · / search'}
         </Text>
       </Box>
     )

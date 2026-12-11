@@ -27,7 +27,7 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
 
 - Order is priority. `## Name` headings group the items under them. Lines indented under an item are its notes.
 - Each item ends with its id, ` ^12` (Obsidian's block-id spelling; a non-numeric one such as `^abc` stays part of
-  the title). The pane draws it muted before the title, `12 Fix login`, and commands take `12` or `^12`. An id stays
+  the title). The pane draws it muted after the title, `Fix login ^12`, and commands take `12` or `^12`. An id stays
   with its item as items move, are added or removed, so "todo 12" in a chat or a note keeps meaning the same item.
   The line `<!-- todo-pane next-id: N -->`, under the title, holds the next id; ids are never given twice, and
   clearing items never resets it. A copy is kept in the mod's store, and the higher of the two wins, so a lost
@@ -36,48 +36,59 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
 - Items the pane or `/todo` adds get their id in the same write. Claude writes ` ^N` and raises the counter
   when it adds one; any item still without an id (an editor, a forgotten one) gets one at the end of Claude's
   turn, or at the next change made from the pane, never in the middle of a turn. Until then its row shows a
-  muted `·`. Two items with one id (a copied line): the one the pane showed keeps it, the other gets the next
+  muted `^·`. Two items with one id (a copied line): the one the pane showed keeps it, the other gets the next
   one, and a toast says so. The first write in 0.11 gives today's numbers as ids.
 - `/todo renumber` gives the items 1, 2, 3… in file order and starts the counter again. It asks first, as ids
   in notes and chats will then point at other items: `/todo renumber yes` goes ahead.
-- Each group's title has a muted line under it that sums the group up: `3/8 done · 1 half-done · 2 questions · 1 skipped`
-  (skipped items are out of the count), and `n done hidden` while Hide Done is on, or **Empty**.
-- ▽ before a group's title folds the group to its title and that line (▷ opens it again). Folds are
+- Each group's title has its count at the right, `3/8` done (skipped items are out of the count), or **Empty**,
+  and a rule under it: a hairline in the desktop app, a dim ─ line in the terminal.
+- ▽ before a group's title folds the group to its title (▷ opens it again). Folds are
   kept per list, across sessions, in the mod's own store; the file doesn't change. Searching, filtering
   and sorting open every group while on.
 - `#tag` anywhere in an item's title or notes tags it (`#123` and text in backticks don't). Tags stay in the
-  text as written, uncoloured, and show as buttons on a line under the title: outlined in blue in the
-  desktop app, blue `#tag` in the terminal. In the pane, blue means a tag.
+  text as written, uncoloured, and show as buttons after the note's line under the title: dim in the desktop
+  app (which draws a button's label uncoloured), blue `#tag` in the terminal, where blue means a tag.
 - An item's notes show as one line under it, as plain text, cut to fit, with ▷ at its start: pressing it shows
   them all as markdown (▽ folds them again), in the list and in the NOW card alike: inline formatting, links
   (clickable), bulleted and numbered lists, read-only checkboxes, quotes and code blocks. A heading in a note
   shows as a bold line, a table as its text, an image as its link; the file keeps what was written. Titles
-  stay plain text: links go in the notes. **Expand All** opens every one in the list (**Collapse All** folds
-  them), up to a size the pane can draw at once; the NOW card keeps its own.
-- **⌕ Search**, in the header before ↗ Open File, opens a search field just below the header. It matches titles and notes
-  (tags included), in any case. Pressing a tag filters the list by it, and shows the field with a filter
-  row under it; more tags narrow it further. Each tag in the filter row ends in ✕: tap it to remove that tag. ✕ beside the field clears the typed
-  text. While the field shows, ⌕ Search stays, selected; pressing it again closes the field and ends the
-  search and the filter with it. Each group's line says how many of its items match, with the matches'
-  states in brackets (`3 of 8 match (1 done · 1 half-done)`), or `No match here · 8 items`. Typing an id, as
-  `12` or `^12`, finds that item too. Ids stay as they are, so `/todo done 7` means the same item filtered or
-  not. Sorting is off while searching or filtering, and the NOW card always shows. Adding an item the
-  search or filter would hide clears them, so the new item shows.
-- Click an item's box to tick it done (or back to to do). In the desktop app, hover a row for **⋯**: it
-  opens a toolbar under the title with every state (▶️ Start, ⏸️ Half, ❓ Ask, ✅ Done, ⏭️ Skip, ⬜ Reset; the
-  item's own dimmed), ✎ Edit and ✕. One row's at a time; a state or ✎ Edit closes it. In the terminal, the `/todo` commands set states: a
-  state's character works as its command (`/todo x 12`, `/todo ? 12`, `/todo * 12`, `/todo / 12`,
-  `/todo - 12`, `/todo o 12` for to do), on several items at once (`/todo x 3 7 9`).
-- Skipped (`[-]`) shows ⏭️ crossed out and leaves the progress count. A question (`[?]`, ❓) is open: it
-  counts with what is left, and Hide Done and Clear Done leave it. The current item (`[*]`) shows in the NOW
-  card at the top, with its id, its group beside NOW (as `NOW • Release`), and ✓ Mark Done. Starting an item
-  makes the one that was current half-done. Current and question are exclusive: starting a question makes it
-  current; asking about the current item empties NOW, which then says `Nothing current · todo 12 has a question`.
-- **Sort** turns on sort mode: ▲ ▼ move a task one place, and at a group's edge into the next group (empty ones
-  too). **Done** turns it off.
-- **Hide Done** hides done and skipped items (**Show Done** brings them back). **Clear Done…** asks
-  before it removes them: **All**, or **Keep Last 5**. In the desktop app a group's heading has its own
-  Clear Done on hover. A group that clearing empties goes too.
+  stay plain text: links go in the notes. **Expand notes**, in ⋯, opens every one in the list (**Collapse
+  notes** folds them), up to a size the pane can draw at once; the NOW card keeps its own.
+- The header shows the folder and how many items are open, then **⌕** and **⋯**, and the progress bar with
+  `n of m done` on one line under it.
+- **⌕** (or `/` while the pane has the keyboard) opens a search field under the header. It matches titles and
+  notes (tags included), in any case. Under the field, **Filter:** offers the list's tags; pressing one, there
+  or on a row, filters the list by it, and more tags narrow it further. An active tag ends in ✕ (bold in the
+  terminal, outlined in the desktop app): tap it to remove it. ✕ beside the field clears the typed text.
+  While the field shows, ⌕ stays selected; pressing it again closes the field and ends the search and the
+  filter with it. Each group's count says how many of its items match (`3 of 8`), or `No match`. Typing an
+  id, as `12` or `^12`, finds that item too. Ids stay as they are, so `/todo done 7` means the same item
+  filtered or not. Reordering is off while searching or filtering, and the NOW card always shows. Adding an
+  item the search or filter would hide clears them, so the new item shows.
+- Each state has a one-cell glyph: ○ to do, ▶ current, ◐ half-done, ? question, ✓ done, ⊘ skipped. Click an
+  item's glyph to tick it done (or back to to do). **⋯** at a row's end opens a strip under it with every
+  state but the item's own (▶ Start, ◐ Half, ? Ask, ✓ Done, ⊘ Skip, ○ Reset) and ✎ Edit; ⋯ again closes it,
+  and a state or ✎ Edit does too. One row's at a time. In the desktop app ▶ and ⋯ show when the row is
+  hovered, ▶ making it current in one click; in the terminal, VS Code and the mobile app (no hover there) ⋯
+  stays on every row, and Start is in its strip. The `/todo` commands set states too: a state's character
+  works as its command (`/todo x 12`, `/todo ? 12`, `/todo * 12`, `/todo / 12`, `/todo - 12`, `/todo o 12`
+  for to do), on several items at once (`/todo x 3 7 9`).
+- Skipped (`[-]`) shows ⊘ with its title crossed out, and leaves the progress count. A question (`[?]`) shows
+  `question` after its title; it is open: it counts with what is left, and Hide done and Clear done leave it.
+  The current item (`[*]`) keeps its place in the list in the accent colour, and shows in the NOW card at the
+  top, with its group beside NOW (as `NOW · Release`), its id, and **Done**. Starting an item makes the one
+  that was current half-done. Current and question are exclusive: starting a question makes it current;
+  asking about the current item empties NOW. With nothing current, the pane says `Nothing in progress`
+  (`· todo 12 has a question` where one waits) and offers **Start next**, which starts the first open item.
+- **⋯** in the header holds what acts on the list as a whole: Reorder…, Expand notes, Hide done, Clear done…,
+  Open file and Help & shortcuts. Each closes the menu.
+- **Reorder…** turns on reordering: a bar says so, ▲ ▼ move a task one place, and at a group's edge into the
+  next group (empty ones too). **Done** on the bar turns it off.
+- **Hide done** hides done and skipped items; each group shows `✓ n done · show` in their place, which shows
+  them again. **Clear done…** asks before it removes them: **Clear all**, or **Keep last 5** once more than five
+  are done. Then **Undo** puts them back, as long as the file is as the clear left it (a later change is never
+  overwritten). In the desktop app a group's title has its own Clear done on hover. A group that clearing
+  empties goes too.
 - The list and its folder are watched from the session's start, so an edit made anywhere (Claude, your
   editor, another session) shows at once, with no refresh button. The pane also looks again at the end of
   each turn and when it takes the keyboard. Where todo-pane was installed, updated or reloaded after the
@@ -95,8 +106,8 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
   the first line, then its notes, one line each, their shared indent removed. Change any part and send it:
   the first line is the title (a `^n` at its end is refused: an id can't be edited), every later line a note,
   indented again in the file. A message with no line break is all title, and the notes go. The reply says
-  what changed (`todo 12: title, 3 notes, 1 removed`). ✎ Edit in a row's ⋯ toolbar in the desktop app does the same.
-- **ⓘ Help**, in the header, shows each state (its box, its character, its command), how items are named,
+  what changed (`todo 12: title, 3 notes, 1 removed`). ✎ Edit in a row's ⋯ strip does the same.
+- **Help & shortcuts**, in ⋯, shows each state (its glyph, its character, its command), how items are named,
   and the commands; `/todo help` prints the same.
 - Claude is told where the list is, reads it when asked about progress, edits it when asked, and keeps it
   current while it works on items from it. It is told to write ` ^N` on items it adds, keep ids when it
@@ -105,11 +116,12 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
   capturing comes first and filing it in a group later (`/todo mv 12 @Ids`). Beside named groups they show as
   a group titled Ungrouped, with the same summary, fold and Clear Done; with no groups, untitled as before.
   `@-` names it wherever `@group` goes: `mv 12 @-`, `@-!` for its top, `clear @-`.
-- The pane has a field to add an item (start it with `@group`, `@-`, `<4` or `>4` to say where, as `/todo add` does; Ungrouped otherwise)
-  and a progress bar. In the terminal the field is labelled Add and the search field is framed, as an empty field there
-  is dim text alone. **↗ Open File** opens the list in the app that opens `.md` files.
-- In the Claude desktop app, minimize the pane to a widget: it shows the current item, the next one
-  and the progress at a glance.
+- The field to add an item sits at the top, under the header: start it with `@group`, `@-`, `<4` or `>4` to say
+  where, as `/todo add` does (only the first word says where; Ungrouped otherwise). In the terminal the field is
+  labelled Add Task and the search field is framed, as an empty field there is dim text alone. **Open file**, in
+  ⋯, opens the list in the app that opens `.md` files.
+- In the Claude desktop app, minimize the pane to a widget: it shows the current item (▶ and its title in the
+  accent colour, then its id), the next one and the progress at a glance.
 
 Commands: `/todo` (open the pane), `/todo add [<id|>id|@group] <text> [^n]` (where it goes, as `mv` says it:
 `<4` just before todo 4, `>4` just after it, taking its group; `@group` the group's end, `@group!` its top; the
@@ -122,6 +134,20 @@ the heading and its intro; `rm @-` is `clear @-`), `/todo clear [@group] [keep <
 `/todo open`, `/todo path`, `/todo help`. `@word` names the first group whose name starts with it, else the
 first that contains it, in any case; `@-` is Ungrouped, and a bare `@` is refused. `note` leaves out a `#tag` the item has already (in its title or
 description, in any case), so `/todo note 3 #ux` tags todo 3 without touching its title.
+
+## From 0.11
+
+0.12 changes how the pane looks; the file and the commands are the same.
+
+- Glyphs in place of emoji: ○ ▶ ◐ ? ✓ ⊘, one cell wide, so they line up on every surface.
+- The id moved after the title, `Fix login ^12`, where it reads as an id and not a count.
+- The add field moved to the top. Sort, Expand All, Hide Done, Clear Done, Open File and Help moved into the
+  header's ⋯ menu, under their new names: Reorder…, Expand notes, Hide done, Clear done…, Open file, Help & shortcuts.
+- Row actions: ▶ and ⋯ on hover in the desktop app; ⋯ on every row elsewhere, so the terminal has row actions
+  too. The strip leaves out the item's own state and has no ✕: ⋯ again closes it.
+- Groups show their count at the right with a rule under the title; the longer summary line is gone.
+- New: Undo after Clear done, Start next when nothing is current, the list's tags offered under the search field,
+  and `/` for search while the pane has the keyboard.
 
 ## From 0.10
 
@@ -155,7 +181,7 @@ as plain text.
 - It runs on your machine, inside Claude Code, and sends nothing anywhere.
 - It reads and writes only its lists in the lists folder, and reads 0.7's old lists to offer moving them.
 - It keeps which groups are folded, and a copy of each list's id counter, in its own store in your Claude config folder.
-- It runs `mkdir -p` for the lists folder, `mv` to move an old list, `open` for ↗ Open File, and
+- It runs `mkdir -p` for the lists folder, `mv` to move an old list, `open` for Open file, and
   `printenv HOME` to find your home folder.
 
 ## Install
