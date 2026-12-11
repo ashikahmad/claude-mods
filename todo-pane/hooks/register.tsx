@@ -834,6 +834,24 @@ const HELP = [
   USAGE,
 ]
 
+/**
+ * The pane's Help: short, in three groups, where `/todo help` prints the whole reference (HELP) into the chat.
+ * The common commands, each with what it does; the states' own commands are one line, `also o * / ? -`.
+ */
+const HELP_COMMANDS: readonly (readonly [string, string])[] = [
+  ['/todo add <text>', 'add a task'],
+  ['/todo start 12', 'make it current'],
+  ['/todo x 12', 'done · also o * / ? -'],
+  ['/todo edit 12', 'change it in the prompt box'],
+  ['/todo mv 12 >4', 'move it after todo 4'],
+  ['/todo clear', 'remove done items'],
+]
+/** The states in Help, three to a line: the glyph, then its name. */
+const HELP_STATES: readonly (readonly [TodoState, string][])[] = [
+  [[' ', 'to do'], ['*', 'current'], ['/', 'half-done']],
+  [['?', 'question'], ['x', 'done'], ['-', 'skipped']],
+]
+
 /** How a toast or a reply names an item: by its id, its title quoted. */
 const named = (item: TodoItem) => `todo ${item.id ?? '·'} “${item.text}”`
 
@@ -1798,14 +1816,69 @@ export const register: Register = (on, options) => {
           </Box>
         )}
 
-        {/* Help, opened from ⋯: the same text /todo help prints. */}
+        {/* Help, opened from ⋯: short, in three groups; ✕ closes it in place. /todo help prints the whole reference. */}
         {showsHelp && (
-          <Box key="todo-help-block" flexDirection="column" borderStyle="round" borderDimColor={isTerminal} paddingX={1}>
-            {HELP.join('\n').split('\n').map((line, n) => (
-              <Text key={`todo-help-${n}`} size="caption" dimColor={line !== '' && !/^(States|Commands)/.test(line)} wrap="wrap">
-                {line === '' ? ' ' : line}
-              </Text>
-            ))}
+          <Box
+            key="todo-help-block"
+            flexDirection="column"
+            gap={isTerminal ? 1 : 'sm'}
+            borderStyle="round"
+            borderDimColor={isTerminal}
+            borderColor={isTerminal ? undefined : MENU_BORDER}
+            paddingX={1}
+          >
+            <Box flexDirection="row" justifyContent="space-between" alignItems="center">
+              <Text weight="semibold" bold>Help & shortcuts</Text>
+              <Button key="todo-help-close" label="Close help" plain dimColor onPress={async () => void (await update($, isHelpOpen, () => false))}>
+                {/* In the terminal the space before is part of the button, two cells to press. */}
+                {isTerminal ? ' ✕' : '✕'}
+              </Button>
+            </Box>
+            <Box key="todo-help-states" flexDirection="column">
+              <Text size="caption" dimColor>States</Text>
+              {HELP_STATES.map((line, n) => (
+                <Box key={`todo-help-states-${n}`} flexDirection="row">
+                  {line.map(([state, name]) => (
+                    <Box key={`todo-help-state-${stateValue(state)}`} width={12} flexShrink={0}>
+                      <Text size="caption">
+                        <Text color={GLYPH_COLOR[state]}>{GLYPH[state]}</Text>
+                        {` ${name}`}
+                      </Text>
+                    </Box>
+                  ))}
+                </Box>
+              ))}
+            </Box>
+            <Box key="todo-help-pane" flexDirection="column">
+              <Text size="caption" dimColor>In the pane</Text>
+              {[
+                'Click a checkbox to tick or reset it.',
+                canHover ? 'Hover a task: ▶ starts it, ⋯ sets any state or edits it.' : '⋯ on a task sets any state, or edits it.',
+                isTerminal ? '▷ opens a note · #tag filters · / search' : '▷ opens a note. A #tag filters the list by it.',
+                'Add to a group: start with @group.',
+              ].map((line, n) => (
+                <Text key={`todo-help-pane-${n}`} size="caption" wrap="wrap">
+                  {line}
+                </Text>
+              ))}
+            </Box>
+            <Box key="todo-help-commands" flexDirection="column">
+              <Text size="caption" dimColor>Commands, by id</Text>
+              {HELP_COMMANDS.map(([command, what]) => (
+                <Box key={`todo-help-cmd-${command}`} flexDirection="row">
+                  <Box width={20} flexShrink={0}>
+                    <Text size="caption" tabular>{command}</Text>
+                  </Box>
+                  <Box flexShrink={1} minWidth={0}>
+                    <Text size="caption" dimColor wrap="wrap">{what}</Text>
+                  </Box>
+                </Box>
+              ))}
+            </Box>
+            <Box key="todo-help-foot" flexDirection="column">
+              <Text size="caption" dimColor wrap="wrap">The ^12 after a title is its id; it stays as items move.</Text>
+              <Text size="caption" dimColor>Every command: /todo help</Text>
+            </Box>
           </Box>
         )}
 

@@ -109,8 +109,9 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
   the first line is the title (a `^n` at its end is refused: an id can't be edited), every later line a note,
   indented again in the file. A message with no line break is all title, and the notes go. The reply says
   what changed (`todo 12: title, 3 notes, 1 removed`). ✎ Edit in a row's ⋯ strip does the same.
-- **Help & shortcuts**, in ⋯, shows each state (its glyph, its character, its command), how items are named,
-  and the commands; `/todo help` prints the same.
+- **Help & shortcuts**, in ⋯, opens a short panel: the states, what to do in the pane, and six common
+  commands. ✕ closes it (as does Help & shortcuts again). `/todo help` prints the whole reference: each
+  state's character and command, how items are named, and every command.
 - Claude is told where the list is, reads it when asked about progress, edits it when asked, and keeps it
   current while it works on items from it. It is told to write ` ^N` on items it adds, keep ids when it
   edits, and name items as todo 12 (never #12, which spells a tag).
@@ -136,6 +137,10 @@ the heading and its intro; `rm @-` is `clear @-`), `/todo clear [@group] [keep <
 `/todo open`, `/todo path`, `/todo help`. `@word` names the first group whose name starts with it, else the
 first that contains it, in any case; `@-` is Ungrouped, and a bare `@` is refused. `note` leaves out a `#tag` the item has already (in its title or
 description, in any case), so `/todo note 3 #ux` tags todo 3 without touching its title.
+
+## From 0.12.0
+
+- Help is a short panel with ✕ to close it, in the ⋯ menu's border; the full reference is `/todo help`.
 
 ## From 0.11
 

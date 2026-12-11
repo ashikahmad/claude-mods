@@ -1696,7 +1696,7 @@ test('desktop: ✎ Edit in the row toolbar puts the item in the prompt box, givi
 })
 
 for (const surface of ['terminal', 'desktop'] as const) {
-  test(`${surface}: Help & shortcuts in ⋯ shows each state and the commands, as /todo help does; the footer says how to act`, async ($, on) => {
+  test(`${surface}: Help & shortcuts in ⋯ is short, closes with ✕, and points to /todo help; the footer says how to act`, async ($, on) => {
     fakeHost(on, new Map([[PATH, '- [ ] One\n']]))
     await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
     const ui = await $.ui.mount({ ...PANE, surface })
@@ -1705,15 +1705,28 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect((await ui.find({ type: 'Text', text: /^NOTE: / }))?.text).toBe(
       surface === 'desktop' ? 'NOTE: Click a checkbox to tick/reset it. Hover a task for ▶ (Start) or ⋯ (More).' : 'NOTE: Click a checkbox to tick/reset it. ⋯ (More) on a task for its actions; / to search.',
     )
-    expect(await ui.find({ type: 'Text', text: /^\?  \[/ })).toBeFalsy()
+    expect(await ui.find({ key: 'todo-help-block' })).toBeFalsy()
     await choose(ui, 'todo-help')
-    expect((await ui.find({ type: 'Text', text: /^\?  \[/ }))?.text).toBe('?  [?]  question: needs a review, or has a question or a doubt · /todo ? <id> or /todo ask <id>')
-    expect(await ui.find({ type: 'Text', text: /^\/todo renumber/ })).toBeTruthy()
+    // Short, in three groups: the states, what to do in the pane, the common commands; the menu's border.
+    const help = (await ui.find({ key: 'todo-help-block' })) as any
+    expect(help?.props.borderColor).toBe(surface === 'desktop' ? 'subtle' : undefined)
+    expect(await ui.find({ key: 'todo-help-state-?' })).toBeTruthy()
+    expect((await ui.find({ type: 'Text', text: /^Click a checkbox/ }))?.text).toBe('Click a checkbox to tick or reset it.')
+    expect(await ui.find({ type: 'Text', text: surface === 'desktop' ? /^Hover a task/ : /^⋯ on a task/ })).toBeTruthy()
+    expect((await ui.find({ key: 'todo-help-cmd-/todo x 12' }))).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /^Every command: \/todo help$/ })).toBeTruthy()
+    // The long reference is no longer in the pane; /todo help still prints it whole.
+    expect(await ui.find({ type: 'Text', text: /^\/todo renumber/ })).toBeFalsy()
     const printed = await $.command.run({ command: 'todo', args: 'help' })
     expect(printed.text).toContain('○  [ ]  to do · /todo o <id> or /todo reset <id>')
-    expect(printed.text).toContain('/todo edit <id>')
+    expect(printed.text).toContain('/todo renumber')
+    // ✕ closes it in place; Help & shortcuts in ⋯ still toggles it.
+    await ui.press({ key: 'todo-help-close' })
+    expect(await ui.find({ key: 'todo-help-block' })).toBeFalsy()
     await choose(ui, 'todo-help')
-    expect(await ui.find({ type: 'Text', text: /^\?  \[/ })).toBeFalsy()
+    expect(await ui.find({ key: 'todo-help-block' })).toBeTruthy()
+    await choose(ui, 'todo-help')
+    expect(await ui.find({ key: 'todo-help-block' })).toBeFalsy()
     await ui.unmount()
   })
 }
