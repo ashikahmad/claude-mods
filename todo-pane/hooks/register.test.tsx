@@ -429,6 +429,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const menu = JSON.stringify(await ui.find({ key: 'todo-menu-block' }))
     expect(menu.indexOf('"todo-menu-sep"')).toBeGreaterThan(menu.indexOf('"todo-clear"'))
     expect(menu.indexOf('"todo-menu-sep"')).toBeLessThan(menu.indexOf('"todo-open"'))
+    // A JSX comment written as // among children would be drawn as text.
+    expect(JSON.stringify(ui.tree ?? (await ui.find({ key: 'todo-menu-block' })))).not.toContain('// ')
     // The tint on hover is the surface's to draw: a test's tree carries no hover props, reveals' included.
     await ui.unmount()
   })
