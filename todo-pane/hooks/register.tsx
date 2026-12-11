@@ -1654,6 +1654,34 @@ export const register: Register = (on, options) => {
       await update($, toolbarRow, () => null)
       await act()
     }
+    /**
+     * The strip ⋯ opens under a task: every state but its own (and `left out`), then ✎ Edit; ⋯ again closes it.
+     * A border on both surfaces, as the ⋯ menu has: the terminal's dim and round, so it reads apart from the rows.
+     */
+    const actionStrip = (item: TodoItem, i: number, key: string, leftOut: TodoState[] = []) => (
+      <Box
+        key={`todo-bar-${key}`}
+        flexDirection="row"
+        flexWrap="wrap"
+        gap="sm"
+        alignItems="center"
+        marginLeft={key === 'now' ? 0 : 2}
+        marginTop={isTerminal ? 0 : 'xs'}
+        marginBottom={isTerminal ? 0 : 'xs'}
+        {...(isTerminal
+          ? { borderStyle: 'round' as const, borderDimColor: true, paddingX: 1, columnGap: 2, rowGap: 0 }
+          : { borderStyle: 'single' as const, borderColor: MENU_BORDER, paddingX: 'sm' as const, paddingY: 'xs' as const })}
+      >
+        {TOOLBAR_STATES.filter(({ state }) => state !== item.state && !leftOut.includes(state)).map(({ state, word, label }) => (
+          <Button key={`todo-bar-${key}-${word}`} plain onPress={thenClose(set(i, () => state))}>
+            <Text size="caption">{`${GLYPH[state]} ${label}`}</Text>
+          </Button>
+        ))}
+        <Button key={`todo-edit-${key}`} plain onPress={thenClose(edit(i))}>
+          <Text size="caption" color={isTerminal ? TAG_COLOR : undefined}>✎ Edit</Text>
+        </Button>
+      </Box>
+    )
     const query = await read($, search)
     const tags = await read($, filter)
     const isFiltering = query.trim() !== '' || tags.length > 0
@@ -2327,7 +2355,11 @@ export const register: Register = (on, options) => {
                   {nowItem.group !== undefined && ` · ${nowItem.group}`}
                 </Text>
               </Box>
-              <Box flexShrink={0}>
+              {/* ⋯ for the other states and ✎ Edit, as a row has; Done stays the one-press way out. */}
+              <Box flexShrink={0} flexDirection="row" alignItems="center" columnGap={isTerminal ? 1 : 'xs'}>
+                <Button key="todo-more-now" label="More" plain dimColor={openRow !== 'now'} onPress={setToolbar(openRow === 'now' ? null : 'now')}>
+                  <Text bold={isTerminal && openRow === 'now'}>{isTerminal ? ' ⋯' : '⋯'}</Text>
+                </Button>
                 <Button key="todo-now-done" variant="primary" onPress={set(now, () => 'x')}>
                   Done
                 </Button>
@@ -2337,6 +2369,7 @@ export const register: Register = (on, options) => {
               {shownTitle(nowItem.text)}
               <Text size="caption" dimColor tabular weight="regular" bold={false}>{idTag(nowItem)}</Text>
             </Text>
+            {openRow === 'now' && actionStrip(nowItem, now, 'now', ['x'])}
             {metaLine(nowItem, 'now')}
           </Box>
         )}
@@ -2524,32 +2557,7 @@ export const register: Register = (on, options) => {
                         </Box>
                       )}
                     </Box>
-                    {isBarOpen && (
-                      // The strip under the row: every state but the item's own, then ✎ Edit. ⋯ again closes it.
-                      <Box
-                        key={`todo-bar-${key}`}
-                        flexDirection="row"
-                        flexWrap="wrap"
-                        gap="sm"
-                        alignItems="center"
-                        marginLeft={2}
-                        marginTop={isTerminal ? 0 : 'xs'}
-                        marginBottom={isTerminal ? 0 : 'xs'}
-                        // A border on both, as the ⋯ menu has: the terminal's dim and round, so the strip reads apart from the rows.
-                        {...(isTerminal
-                          ? { borderStyle: 'round' as const, borderDimColor: true, paddingX: 1, columnGap: 2, rowGap: 0 }
-                          : { borderStyle: 'single' as const, borderColor: MENU_BORDER, paddingX: 'sm' as const, paddingY: 'xs' as const })}
-                      >
-                        {TOOLBAR_STATES.filter(({ state }) => state !== item.state).map(({ state, word, label }) => (
-                          <Button key={`todo-bar-${key}-${word}`} plain onPress={thenClose(set(i, () => state))}>
-                            <Text size="caption">{`${GLYPH[state]} ${label}`}</Text>
-                          </Button>
-                        ))}
-                        <Button key={`todo-edit-${key}`} plain onPress={thenClose(edit(i))}>
-                          <Text size="caption" color={isTerminal ? TAG_COLOR : undefined}>✎ Edit</Text>
-                        </Button>
-                      </Box>
-                    )}
+                    {isBarOpen && actionStrip(item, i, key)}
                   </Box>
                 )
               })}

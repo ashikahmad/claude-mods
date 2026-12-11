@@ -603,6 +603,27 @@ test('desktop: with one group or none, Reorder is for tasks alone: no switch', a
   await ui.unmount()
 })
 
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface}: ⋯ on the NOW card sets any other state or edits it; Done stays beside it`, async ($, on) => {
+    const files = new Map([[PATH, '- [*] Now one\n- [ ] Next\n']])
+    fakeHost(on, files)
+    await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ key: 'todo-now-done' })).toBeTruthy()
+    expect(await ui.find({ key: 'todo-bar-now' })).toBeFalsy()
+    await ui.press({ key: 'todo-more-now' })
+    // The states but its own and Done (its own button), then ✎ Edit.
+    expect(await ui.find({ key: 'todo-bar-now-start' })).toBeFalsy()
+    expect(await ui.find({ key: 'todo-bar-now-done' })).toBeFalsy()
+    expect(await ui.find({ key: 'todo-edit-now' })).toBeTruthy()
+    expect(((await ui.find({ key: 'todo-bar-now' })) as any)?.props.borderStyle).toBe(surface === 'terminal' ? 'round' : 'single')
+    await ui.press({ key: 'todo-bar-now-skip' })
+    expect(plain(files.get(PATH))).toBe('- [-] Now one\n- [ ] Next\n')
+    expect(await ui.find({ key: 'todo-now' })).toBeFalsy()
+    await ui.unmount()
+  })
+}
+
 test('/todo mv @group <@other or >@other moves a whole group; Ungrouped stays first', async ($, on) => {
   const files = new Map([[PATH, '- [ ] loose\n\n## A\n- [ ] a1\n\n## B\nAbout B.\n\n- [ ] b1\n\n## C\n']])
   fakeHost(on, files)
