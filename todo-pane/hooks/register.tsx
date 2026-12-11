@@ -846,19 +846,90 @@ async function fillEdit($: EngineInterface, id: number): Promise<string> {
 }
 
 /** What ⓘ Help shows and /todo help prints: each state, how items are named, the commands. */
-const HELP = [
-  'States: the box, as written in the file, and the command that sets it.',
-  ...STATE_ORDER.map(state => {
-    const word = { ' ': 'reset', '*': 'start', '/': 'half', '?': 'ask', x: 'done', '-': 'skip' }[state]
-    const what = { ' ': 'to do', '*': 'current, one at a time', '/': 'half-done', '?': 'question: needs a review, or has a question or a doubt', x: 'done', '-': 'skipped: won’t do' }[state]
-    return `${GLYPH[state]}  [${state}]  ${what} · /todo ${stateValue(state)} <id> or /todo ${word} <id>`
-  }),
-  'Items are named by their id, the muted ^12 after the title: todo 12, or ^12 in a command. It stays the same as items move.',
-  'Notes are markdown. A checkbox in a note is changed with /todo edit <id>.',
-  '',
-  'Commands:',
-  USAGE,
+/**
+ * What `/todo help` prints: the whole reference, in sections, each a column of commands and what they do.
+ * The pane's Help is the short version.
+ */
+const HELP_SECTIONS: readonly { title: string; rows: readonly (readonly [string, string])[]; after?: readonly string[] }[] = [
+  {
+    title: 'STATES   the box as written in the file; the commands that set it',
+    rows: STATE_ORDER.map(state => {
+      const word = { ' ': 'reset', '*': 'start', '/': 'half', '?': 'ask', x: 'done', '-': 'skip' }[state]
+      const what = { ' ': 'to do', '*': 'current, one at a time', '/': 'half-done', '?': 'question: needs a review, a question or a doubt', x: 'done', '-': 'skipped: won’t do' }[state]
+      return [`${GLYPH[state]}  [${state}]  /todo ${stateValue(state)} 12`, `${what} · or /todo ${word} 12`] as const
+    }),
+    after: ['Several at once: /todo x 3 5 8. Starting one makes the current one half-done.'],
+  },
+  {
+    title: 'ADD AND MOVE',
+    rows: [
+      ['/todo add <text>', 'add at the end of Ungrouped'],
+      ['/todo add @group <text>', 'at the end of a group; @group! at its top'],
+      ['/todo add <4 <text>', 'just before todo 4, in its group; >4 just after it'],
+      ['/todo add <text> ^20', 'with an id of your own: a free one, up to the next'],
+      ['/todo group <name>', 'add a group'],
+      ['/todo mv 12 <4', 'move it just before todo 4, into its group; >4 just after it'],
+      ['/todo mv 12 @group', 'to the end of a group; @group! or mv! to its top'],
+      ['/todo mv @group <@other', 'move a whole group just before another; >@other after it'],
+    ],
+  },
+  {
+    title: 'CHANGE AND REMOVE',
+    rows: [
+      ['/todo edit 12', 'put it in the prompt box, to change and send back'],
+      ['/todo note 12 <text>', 'add a line to its notes'],
+      ['/todo rm 12', 'remove it'],
+      ['/todo rm @group', 'remove a group: its done items go, the rest move to Ungrouped'],
+      ['/todo clear', 'remove done and skipped items; a group left empty goes too'],
+      ['/todo clear @group keep 5', 'only in one group; keep the last 5 done'],
+      ['/todo renumber', 'give the items 1, 2, 3… in file order (asks first)'],
+    ],
+  },
+  {
+    title: 'THE LIST',
+    rows: [
+      ['/todo', 'open the pane'],
+      ['/todo open', 'open the file'],
+      ['/todo path', 'show where it is'],
+      ['/todo help', 'this'],
+    ],
+  },
+  {
+    title: 'GOOD TO KNOW',
+    rows: [],
+    after: [
+      'Ids: the muted ^12 after a title. Say todo 12; write 12 or ^12 in a command. It stays as items move.',
+      '@- is Ungrouped, the items above the first group: mv 12 @-, @-! its top, clear @- (as rm @-).',
+      'Notes are markdown; change a checkbox in one with /todo edit 12.',
+    ],
+  },
 ]
+/**
+ * The widest line: a transcript beside the docked pane is some 75 columns, and a line past it wraps to the
+ * left edge, out of its column. So each line is wrapped here, a description under its own column.
+ */
+const HELP_WIDTH = 72
+const HELP_COLUMN = Math.max(...HELP_SECTIONS.flatMap(section => section.rows.map(([left]) => left.length))) + 2
+/** `text` in lines of at most `width`, broken at spaces. */
+function wrapped(text: string, width: number): string[] {
+  const lines: string[] = []
+  let line = ''
+  for (const word of text.split(' ')) {
+    if (line && line.length + 1 + word.length > width) {
+      lines.push(line)
+      line = word
+    } else line = line ? `${line} ${word}` : word
+  }
+  return [...lines, line]
+}
+const HELP = HELP_SECTIONS.flatMap((section, n) => [
+  ...(n > 0 ? [''] : []),
+  section.title,
+  ...section.rows.flatMap(([left, right]) =>
+    wrapped(right, HELP_WIDTH - 2 - HELP_COLUMN).map((part, i) => `  ${(i === 0 ? left : '').padEnd(HELP_COLUMN)}${part}`),
+  ),
+  ...(section.after ?? []).flatMap(line => wrapped(line, HELP_WIDTH - 2).map(part => `  ${part}`)),
+])
 
 /**
  * The pane's Help: short, in three groups, where `/todo help` prints the whole reference (HELP) into the chat.

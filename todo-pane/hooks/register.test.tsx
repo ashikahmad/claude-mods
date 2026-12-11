@@ -1862,8 +1862,19 @@ for (const surface of ['terminal', 'desktop'] as const) {
     // The long reference is no longer in the pane; /todo help still prints it whole.
     expect(await ui.find({ type: 'Text', text: /^\/todo renumber/ })).toBeFalsy()
     const printed = await $.command.run({ command: 'todo', args: 'help' })
-    expect(printed.text).toContain('○  [ ]  to do · /todo o <id> or /todo reset <id>')
+    // In sections, a column of commands and what each does; every detail kept.
+    const lines = printed.text!.split('\n')
+    expect(lines.filter(line => /^[A-Z][A-Z ]+(\s|$)/.test(line)).map(line => line.split('   ')[0])).toEqual(['STATES', 'ADD AND MOVE', 'CHANGE AND REMOVE', 'THE LIST', 'GOOD TO KNOW'])
+    expect(lines).toContain('  ○  [ ]  /todo o 12' + ' '.repeat(9) + 'to do · or /todo reset 12')
+    // One column for what each does, a wrapped line under it; no line past 72, so none wraps beside the pane.
+    const rows = lines.filter(line => /^  (\/todo|\S  \[)/.test(line))
+    expect(rows.length).toBe(25)
+    expect(rows.every(line => line[28] === ' ' && line[29] !== ' ')).toBe(true)
+    expect(lines.filter(line => /^ {29}\S/.test(line)).length).toBeGreaterThan(0)
+    expect(Math.max(...lines.map(line => line.length))).toBeLessThanOrEqual(72)
     expect(printed.text).toContain('/todo renumber')
+    expect(printed.text).toContain('rm @-')
+    expect(printed.text).toContain('^20')
     // ✕ closes it in place; Help & shortcuts in ⋯ still toggles it.
     await ui.press({ key: 'todo-help-close' })
     expect(await ui.find({ key: 'todo-help-block' })).toBeFalsy()
