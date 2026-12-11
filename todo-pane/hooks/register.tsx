@@ -69,8 +69,12 @@ const KEEP = 5
  * label, so a glyph lines up with the text above it. team-pane does the same.
  */
 const DESKTOP_BUTTON_INSET = -0.5
-/** The desktop's gap above an item's tag line, in lines of its code font: a little less than `xs`. */
-const TAG_LINE_GAP = 0.15
+/**
+ * How far the desktop's ▷ toggle is pulled left, in cells: the button's inset and the triangle's own side
+ * bearing at caption size, so it starts where the title's first letter and the opened note do. Seen live:
+ * at DESKTOP_BUTTON_INSET it sat about a cell to the right of both.
+ */
+const NOTE_TOGGLE_INSET = -1
 
 const ITEM = /^- \[([ xX*/?-])\] ?(.*)$/
 /** An item's id, last on its line: ` ^12`. Numeric only: `^abc`, an Obsidian block id, stays in the title. */
@@ -1565,8 +1569,8 @@ export const register: Register = (on, options) => {
         <Box key={`todo-meta-${id}`} flexDirection="column">
           <Box flexDirection="row" alignItems="flex-start">
             {first !== undefined && (
-              // Pulled back on the desktop, so ▷ lines up with the title above it.
-              <Box flexShrink={0} marginLeft={isTerminal ? 0 : DESKTOP_BUTTON_INSET}>
+              // Pulled back on the desktop, so ▷ lines up with the title above it and the note under it.
+              <Box flexShrink={0} marginLeft={isTerminal ? 0 : NOTE_TOGGLE_INSET}>
                 <Button key={`todo-notes-${id}`} label={isShown ? 'Hide notes' : 'Show notes'} plain dimColor onPress={toggleNotes(item, id)}>
                   {/* A space after: the gap from the text, and more to press in the terminal. */}
                   <Text size="caption">{`${triangle(isShown)} `}</Text>
