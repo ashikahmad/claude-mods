@@ -122,6 +122,8 @@ const HAIRLINE =
  * the default border (faint there) and `inactive` (too strong for a frame). The terminal keeps its dim one.
  */
 const MENU_BORDER = 'subtle'
+/** How far the desktop's note line is lowered beside ▷ and its tags, in lines: about two pixels. */
+const NOTE_LINE_NUDGE = 0.12
 /** How many tags the search block offers to filter by. */
 const MAX_TAG_CHIPS = 16
 
@@ -1575,8 +1577,9 @@ export const register: Register = (on, options) => {
               </Box>
             )}
             {afterLine && (
-              // minWidth 0, so the line is cut at the pane's edge with its ellipsis, the tags kept.
-              <Box flexShrink={1} minWidth={0}>
+              // minWidth 0, so the line is cut at the pane's edge with its ellipsis, the tags kept. On the desktop
+              // a hair lower, as centring alone left it a pixel or two above the buttons' labels (seen live).
+              <Box flexShrink={1} minWidth={0} marginTop={isTerminal ? 0 : NOTE_LINE_NUDGE}>
                 <Text size="caption" dimColor wrap="truncate-end">
                   {first}
                 </Text>
