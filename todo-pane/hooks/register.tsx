@@ -135,7 +135,8 @@ const HOVER_TINT = 'rgba(128,128,128,0.08)'
  */
 const HOVER_BOX = {
   borderStyle: 'round',
-  borderColor: 'transparent',
+  // A clear colour the desktop takes, as it does the tint: the word 'transparent' fell back to the default.
+  borderColor: 'rgba(0,0,0,0)',
   hover: { backgroundColor: HOVER_TINT, borderColor: HOVER_TINT },
 } as const
 /** How many tags the search block offers to filter by. */
@@ -1764,7 +1765,7 @@ export const register: Register = (on, options) => {
             {closed > 0 && menuRow('todo-hide', 'Hide done', async () => void (await update($, hideDone, was => !was)), hiding ? '✓' : undefined, hiding ? 'success' : undefined)}
             {closed > 0 && menuRow('todo-clear', 'Clear done…', ask({}), String(closed))}
             {/* What acts on the list, then what is about the file and the pane. */}
-            // A column at full width, so the desktop's rule spans the menu, as the progress bar spans the pane.
+            {/* A column at full width, so the desktop's rule spans the menu, as the progress bar spans the pane. */}
             <Box key="todo-menu-sep" flexDirection="column" width="100%" marginTop={isTerminal ? 0 : 'xs'} marginBottom={isTerminal ? 0 : 'xs'}>
               {rule('todo-menu-rule')}
             </Box>
