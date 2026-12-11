@@ -154,6 +154,7 @@ description, in any case), so `/todo note 3 #ux` tags todo 3 without touching it
 - Reordering hides the NOW card, notes and tags, and closes search and Help. It moves Tasks or Groups (each group
   folded to its heading), as `/todo mv @group <@other|>@other` does too. ↑ ↓ select and Shift+↑ ↓ move; on the
   desktop in a key area on the bar.
+- A task's ⋯ strip has a dim round border in the terminal too, as the ⋯ menu has.
 - Skipped shows ⊖ (it was ⊘): the circle the other states share, with the minus of `[-]`.
 
 ## From 0.11

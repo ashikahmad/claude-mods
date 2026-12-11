@@ -2527,7 +2527,10 @@ export const register: Register = (on, options) => {
                         marginLeft={2}
                         marginTop={isTerminal ? 0 : 'xs'}
                         marginBottom={isTerminal ? 0 : 'xs'}
-                        {...(isTerminal ? {} : { borderStyle: 'single' as const, borderColor: MENU_BORDER, paddingX: 'sm' as const, paddingY: 'xs' as const })}
+                        // A border on both, as the ⋯ menu has: the terminal's dim and round, so the strip reads apart from the rows.
+                        {...(isTerminal
+                          ? { borderStyle: 'round' as const, borderDimColor: true, paddingX: 1, columnGap: 2, rowGap: 0 }
+                          : { borderStyle: 'single' as const, borderColor: MENU_BORDER, paddingX: 'sm' as const, paddingY: 'xs' as const })}
                       >
                         {TOOLBAR_STATES.filter(({ state }) => state !== item.state).map(({ state, word, label }) => (
                           <Button key={`todo-bar-${key}-${word}`} plain onPress={thenClose(set(i, () => state))}>

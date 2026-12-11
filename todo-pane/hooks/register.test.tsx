@@ -409,8 +409,9 @@ test('terminal: ⋯ stays on every row, Start is in its strip, and no ▶ of its
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ key: 'todo-start-1' })).toBeFalsy()
   await ui.press({ key: 'todo-more-1' })
-  // No border in the terminal: the strip is indented under the row.
-  expect((await ui.find({ key: 'todo-bar-1' }) as any)?.props.borderStyle).toBeUndefined()
+  // A dim round border, as the ⋯ menu has, so the strip reads apart from the rows.
+  expect((await ui.find({ key: 'todo-bar-1' }) as any)?.props.borderStyle).toBe('round')
+  expect((await ui.find({ key: 'todo-bar-1' }) as any)?.props.borderDimColor).toBe(true)
   await ui.press({ key: 'todo-bar-1-start' })
   expect(plain(files.get(PATH))).toBe('- [*] One\n')
   // No descriptions: no Expand notes in the menu.
