@@ -1864,7 +1864,11 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await ui.find({ type: 'Text', text: /^\/todo renumber/ })).toBeFalsy()
     const printed = await $.command.run({ command: 'todo', args: 'help' })
     // In sections, a column of commands and what each does; every detail kept.
-    const lines = printed.text!.split('\n')
+    // Indents and gaps are no-break spaces, which the desktop keeps where it folds spaces; read as spaces here.
+    expect(printed.text).not.toMatch(/ {2}/)
+    expect(printed.text).toContain('\u00a0\u00a0/todo add <text>')
+    const lines = printed.text!.replace(/\u00a0/g, ' ').split('\n')
+    expect(lines[0]).toBe('Every /todo state and command; the pane’s Help is the short version.')
     expect(lines.filter(line => /^[A-Z][A-Z ]+(\s|$)/.test(line)).map(line => line.split('   ')[0])).toEqual(['STATES', 'ADD AND MOVE', 'CHANGE AND REMOVE', 'THE LIST', 'GOOD TO KNOW'])
     expect(lines).toContain('  ○  [ ]  /todo o 12' + ' '.repeat(9) + 'to do · or /todo reset 12')
     // One column for what each does, a wrapped line under it; no line past 72, so none wraps beside the pane.

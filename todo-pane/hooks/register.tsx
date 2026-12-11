@@ -922,14 +922,25 @@ function wrapped(text: string, width: number): string[] {
   }
   return [...lines, line]
 }
-const HELP = HELP_SECTIONS.flatMap((section, n) => [
+/**
+ * The desktop app draws a command's output in a proportional font and folds runs of spaces into one, so its
+ * indents and the gap before each description are no-break spaces, which it keeps; the terminal draws them
+ * as spaces.
+ */
+const keepSpaces = (line: string) => line.replace(/ {2,}/g, run => '\u00a0'.repeat(run.length))
+const HELP = [
+  // Under the plugin's name, which the transcript puts before the first line.
+  'Every /todo state and command; the pane’s Help is the short version.',
+  '',
+  ...HELP_SECTIONS.flatMap((section, n) => [
   ...(n > 0 ? [''] : []),
   section.title,
   ...section.rows.flatMap(([left, right]) =>
     wrapped(right, HELP_WIDTH - 2 - HELP_COLUMN).map((part, i) => `  ${(i === 0 ? left : '').padEnd(HELP_COLUMN)}${part}`),
   ),
   ...(section.after ?? []).flatMap(line => wrapped(line, HELP_WIDTH - 2).map(part => `  ${part}`)),
-])
+  ]),
+].map(keepSpaces)
 
 /**
  * The pane's Help: short, in three groups, where `/todo help` prints the whole reference (HELP) into the chat.
