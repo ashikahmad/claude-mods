@@ -134,9 +134,9 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
   `@-` names it wherever `@group` goes: `mv 12 @-`, `@-!` for its top, `clear @-`.
 - The field to add an item sits at the top, under the header: start it with `@group`, `@-`, `<4` or `>4` to say
   where, as `/todo add` does (only the first word says where; Ungrouped otherwise), or type `## Name` for a group.
-  In the desktop app the field is two lines tall and fills the pane's width up to ⓘ, so a long title wraps instead
-  of scrolling, and Shift+Enter
-  starts a new line: each line after the first is a note on the task.
+  The field is two lines tall and fills the pane's width up to ⓘ, so a long title wraps instead of scrolling.
+  Shift+Enter starts a new line, and each line after the first is a note on the task. A terminal may send
+  Shift+Enter as plain Enter (until `/terminal-setup`); `\` then Enter starts a new line in any, as in the prompt box.
   **ⓘ** beside it opens Help, whose first section lists what the field takes; it is drawn as selected while Help
   shows, and closes it again. An add that is refused (a group that doesn't exist yet, a typo) keeps what you typed,
   and the message says how to make the group: fix it, or add `## Name`, and send it again. In the terminal the field is
@@ -165,7 +165,7 @@ description, in any case), so `/todo note 3 #ux` tags todo 3 without touching it
 - A refused add keeps the field's text, and a missing group's message says how to make it.
 - An exact group name wins over one it starts or is part of.
 - ⓘ beside the add field opens Help, which now starts with what the field takes; ⋯'s Help & shortcuts ends in ⓘ.
-- `/todo add` takes notes: each line after the first. The desktop's add field is two lines tall, Shift+Enter for a new line.
+- `/todo add` takes notes: each line after the first. The add field is two lines tall, Shift+Enter (or `\` then Enter) for a new line.
 - Typing in search no longer puts the text back and moves the cursor after each key.
 
 ## From 0.12

@@ -2080,14 +2080,18 @@ test('/todo add: each line after the first is a note; where it goes and its ^n s
 })
 
 for (const surface of ['terminal', 'desktop'] as const) {
-  test(`${surface}: the add field is ${surface === 'desktop' ? 'two lines tall, Help saying Shift+Enter starts a note' : 'one line'}`, async ($, on) => {
+  test(`${surface}: the add field is two lines tall, Help saying how to start a note`, async ($, on) => {
     const files = new Map([[PATH, '- [ ] One\n']])
     fakeHost(on, files)
     await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect(((await ui.find({ key: 'todo-add-0' })) as any)?.props.rows).toBe(surface === 'desktop' ? 2 : undefined)
+    expect(((await ui.find({ key: 'todo-add-0' })) as any)?.props.rows).toBe(2)
+    // The terminal wraps a field where its box ends only when the box has a width in cells: the pane less `[ ⓘ ]`.
+    expect(((await ui.find({ key: 'todo-add-field' })) as any)?.props.width).toBe(surface === 'terminal' ? 42 : undefined)
     await ui.press({ key: 'todo-add-help' })
-    expect(Boolean(await ui.find({ type: 'Text', text: /^Shift\+Enter$/ }))).toBe(surface === 'desktop')
+    // A terminal may not tell Shift+Enter from Enter: there \ then Enter, which works in any, comes first.
+    expect((await ui.find({ type: 'Text', text: /^(Shift\+Enter|\\ then Enter)$/ }))?.text).toBe(surface === 'terminal' ? '\\ then Enter' : 'Shift+Enter')
+    expect(Boolean(await ui.find({ type: 'Text', text: /Shift\+Enter in some terminals/ }))).toBe(surface === 'terminal')
     await ui.input({ key: 'todo-add-0', text: 'Two\nwith a note' })
     expect(plain(files.get(PATH))).toBe('- [ ] One\n- [ ] Two\n  with a note\n')
     await ui.unmount()

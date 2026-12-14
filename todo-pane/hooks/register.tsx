@@ -1011,8 +1011,10 @@ const HELP_ADD: readonly (readonly [string, string])[] = [
   ['New task ^7', 'with id 7, if it is free'],
   ['## Group name', 'a new group, at the end'],
 ]
-/** The desktop's field holds several lines: the first is the task, each later one a note. */
+/** The field holds several lines: the first is the task, each later one a note. A terminal may not tell Shift+Enter
+ *  from Enter (until /terminal-setup); \ then Enter types a new line in any, as in the prompt box. */
 const HELP_ADD_LINES = ['Shift+Enter', 'a new line: each after the first is a note'] as const
+const HELP_ADD_LINES_TERMINAL = ['\\ then Enter', 'a new line: each after the first is a note; Shift+Enter in some terminals'] as const
 
 /** How a toast or a reply names an item: by its id, its title quoted. */
 const named = (item: TodoItem) => `todo ${item.id ?? '·'} “${item.text}”`
@@ -2261,7 +2263,7 @@ export const register: Register = (on, options) => {
             </Box>
             <Box key="todo-help-add" flexDirection="column">
               <Text size="caption" dimColor>Add a task: type in the field</Text>
-              {(isTerminal ? HELP_ADD : [...HELP_ADD, HELP_ADD_LINES]).map(([typed, what]) => (
+              {[...HELP_ADD, isTerminal ? HELP_ADD_LINES_TERMINAL : HELP_ADD_LINES].map(([typed, what]) => (
                 <Box key={`todo-help-add-${typed}`} flexDirection="row">
                   <Box width={20} flexShrink={0}>
                     <Text size="caption" tabular>{typed}</Text>
@@ -2400,15 +2402,24 @@ export const register: Register = (on, options) => {
             <Box key="todo-add-line" flexDirection="row" alignItems="flex-start" gap="sm" width="100%">
               {/* A column: in a row Box the desktop draws a two-line field at its narrow fixed width; in a growing
                   column it fills the row up to ⓘ. (A one-line field stays narrow whatever holds it.) */}
-              <Box key="todo-add-field" flexGrow={1} flexShrink={1} minWidth={0} flexDirection="column">
+              {/* The terminal wraps a field at the pane's width unless the Box holding it has a width in cells: the
+                  pane less `[ ⓘ ]` and the gap (ⓘ may take two cells), so the text wraps where the box ends. */}
+              <Box
+                key="todo-add-field"
+                flexGrow={1}
+                flexShrink={1}
+                minWidth={0}
+                flexDirection="column"
+                {...(isTerminal ? { width: Math.max(10, (e.props.bodyColumns ?? 40) - 8) } : {})}
+              >
                 {/* A new key after each add empties the field. */}
                 <Input
                   key={`todo-add-${added}`}
                   // The terminal draws an empty field as dim text alone, like a note; the label marks it as a field.
                   label={isTerminal ? 'Add Task' : undefined}
                   placeholder="@group New task #tag"
-                  // The desktop's is two lines tall: a long title wraps rather than scrolls, and Shift+Enter starts a note.
-                  rows={isTerminal ? undefined : 2}
+                  // Two lines tall: a long title wraps rather than scrolls, and Shift+Enter starts a note.
+                  rows={2}
                   submitLabel="Add Task"
                   onSubmit={async (value: string) => {
                     const text = value.trim()
