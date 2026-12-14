@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { ClearScope, Collapsed, SortMode, TodoItem, TodoState, TodoView } from '../types'
+import type { ClearScope, Collapsed, OtherDoc, OtherSummary, OthersPanel, SortMode, TodoItem, TodoState, TodoView } from '../types'
 
 // A TODO list per folder, kept as markdown outside it:
 // <listsFolder>/<the session's start folder, each character but a letter or digit as "-">.md
@@ -58,6 +58,12 @@ const isMenuOpen = atom({ plugin: 'todo-pane', key: 'isMenuOpen' } as const, fal
 const cleared = atom({ plugin: 'todo-pane', key: 'cleared' } as const, null as number | null)
 /** The file before and after the last Clear Done, for Undo. Kept for the session; a reload drops it. */
 let lastClear: { path: string; before: string; after: string } | undefined
+/** The Other lists panel while open: the lists, or one of them; null while closed. */
+const othersPanel = atom({ plugin: 'todo-pane', key: 'othersPanel' } as const, null as OthersPanel | null)
+/** The list the panel shows, as read; null for none. */
+const otherList = atom({ plugin: 'todo-pane', key: 'otherList' } as const, null as OtherDoc | null)
+/** What the last move or copy did, while its Undo is offered; null for none. */
+const moved = atom({ plugin: 'todo-pane', key: 'moved' } as const, null as string | null)
 /** Whether Help & shortcuts opened its section. */
 const isHelpOpen = atom({ plugin: 'todo-pane', key: 'isHelpOpen' } as const, false)
 /** The tags the list is filtered by, lower case; an item shows when it has all of them. */
@@ -402,6 +408,354 @@ async function oldLists($: EngineInterface, folder: string): Promise<string[]> {
 }
 
 // -----------------------------------------------------------------------------
+// Other lists: every list in the lists folder but this one, to look at and take tasks from
+// -----------------------------------------------------------------------------
+
+/** The folder a list says it is for: its `Folder:` line, or 0.8's `Worktree:` one. */
+const LISTED = /^(?:Folder|Worktree):\s*(.+?)\s*$/m
+/** A file or folder name as a list's name spells it: each character but a letter or digit as `-`. */
+const slugPart = (name: string) => name.replace(/[^A-Za-z0-9]/g, '-')
+/** The store key for the notice ✕ hid: it holds what was waiting then, so new open tasks bring it back. */
+const NOTICE_KEY = 'notice-hidden'
+/** How long a look at the other lists stands, so a burst of changes reads them once. */
+const OTHERS_LOOK_MS = 1000
+
+/** Folders found for list names, and each list's counts by file, kept while the module lives. */
+const foundFolders = new Map<string, string | undefined>()
+const listCounts = new Map<string, { mtimeMs: number; title: string; listed?: string; open: number; total: number }>()
+let othersLookedAt = 0
+
+/** A list's title: its first `# heading`, `TODO · ` taken off; else its file's name. */
+function titleOf(text: string, path: string): string {
+  const heading = /^#\s+(.*?)\s*$/m.exec(text)
+  const named = heading ? heading[1]!.replace(/^to\s*do\s*[·:-]\s*/i, '').trim() : ''
+  return named || baseName(path).replace(/\.md$/, '')
+}
+
+/**
+ * The folder a list was made for. A list's name is its folder with each character but a letter or digit as `-`,
+ * which can't be read back, so: the folder its own line names, when that gives its name; else the folder on disk
+ * whose path gives it, found a level at a time. Undefined when none does: the folder is gone.
+ */
+async function folderFor($: EngineInterface, path: string, listed: string | undefined): Promise<string | undefined> {
+  const name = baseName(path).replace(/\.md$/, '')
+  if (listed && slug(listed) === name) return listed
+  if (foundFolders.has(name)) return foundFolders.get(name)
+  const walk = async (dir: string, rest: string, depth: number): Promise<string | undefined> => {
+    if (rest === '') return dir
+    if (depth > 16 || !rest.startsWith('-')) return undefined
+    let entries: { name: string; kind: string }[]
+    try {
+      entries = await $.fs.list(dir)
+    } catch {
+      return undefined
+    }
+    const fits = entries
+      .filter(entry => entry.kind !== 'file')
+      .map(entry => ({ entry, part: `-${slugPart(entry.name)}` }))
+      .filter(({ part }) => rest === part || rest.startsWith(`${part}-`))
+      .sort((a, b) => b.part.length - a.part.length)
+    for (const { entry, part } of fits) {
+      const found = await walk(`${dir === '/' ? '' : dir}/${entry.name}`, rest.slice(part.length), depth + 1)
+      if (found) return found
+    }
+    return undefined
+  }
+  const found = await walk('/', name, 0)
+  foundFolders.set(name, found)
+  return found
+}
+
+/** Every list in the lists folder but this one: lists whose folder is gone first (those with open tasks first), then the newest. */
+async function otherLists($: EngineInterface): Promise<OtherSummary[]> {
+  const here = (await locate($)).path
+  const dir = listsDir()
+  if (!(await $.fs.exists(dir))) return []
+  const lists: OtherSummary[] = []
+  for (const entry of await $.fs.list(dir)) {
+    const path = `${dir}/${entry.name}`
+    if (entry.kind !== 'file' || !entry.name.endsWith('.md') || path === here) continue
+    try {
+      const { mtimeMs } = await $.fs.stat(path)
+      let known = listCounts.get(path)
+      if (known?.mtimeMs !== mtimeMs) {
+        const text = await $.fs.read(path)
+        const doc = parse(text)
+        known = {
+          mtimeMs,
+          title: titleOf(text, path),
+          listed: LISTED.exec(text)?.[1],
+          open: doc.items.filter(item => !isClosed(item.state)).length,
+          total: doc.items.length,
+        }
+        listCounts.set(path, known)
+      }
+      const folder = await folderFor($, path, known.listed)
+      const isGone = folder === undefined || !(await $.fs.exists(folder))
+      lists.push({ path, title: known.title, folder: folder ?? known.listed, isGone, open: known.open, total: known.total, mtimeMs })
+    } catch {
+      // An unreadable list is left out until it can be read.
+    }
+  }
+  const rank = (list: OtherSummary) => (list.isGone ? (list.open > 0 ? 0 : 1) : 2)
+  return lists.sort((a, b) => rank(a) - rank(b) || b.mtimeMs - a.mtimeMs)
+}
+
+/** What the notice is about: each list from a removed folder with open tasks, and how many. Empty for none. */
+const waitingKey = (lists: readonly OtherSummary[]) =>
+  lists.filter(list => list.isGone && list.open > 0).map(list => `${list.path}:${list.open}`).join('\n')
+
+/** Reads the other lists again, and the one the panel shows when its file changed; `force` past the pause between looks. */
+async function refreshOthers($: EngineInterface, force = false): Promise<void> {
+  const now = Date.now()
+  if (!force && now - othersLookedAt < OTHERS_LOOK_MS) return
+  othersLookedAt = now
+  try {
+    const lists = await otherLists($)
+    const waiting = waitingKey(lists)
+    let isHidden = false
+    if (waiting) {
+      try {
+        isHidden = (await $.store.get(NOTICE_KEY)) === waiting
+      } catch {
+        // Shown: the notice is what to see when in doubt.
+      }
+    }
+    const was = await read($, view)
+    if (JSON.stringify(was.others ?? []) !== JSON.stringify(lists) || (was.noticeHidden ?? false) !== isHidden) {
+      await update($, view, old => ({ ...old, others: lists, noticeHidden: isHidden }))
+    }
+    const shown = await read($, otherList)
+    if (shown) {
+      const stat = (await $.fs.exists(shown.path)) ? await $.fs.stat(shown.path) : undefined
+      if (stat?.mtimeMs !== shown.mtimeMs) await loadOther($, shown.path)
+    }
+  } catch {
+    // Tried again at the next look.
+  }
+}
+
+/** Reads a list into the panel. Says why when it can't. */
+async function loadOther($: EngineInterface, path: string): Promise<string> {
+  try {
+    if (!(await $.fs.exists(path))) {
+      await update($, otherList, () => null)
+      return 'That list is gone.'
+    }
+    const text = await $.fs.read(path)
+    const { mtimeMs } = await $.fs.stat(path)
+    const doc = parse(text)
+    const listed = LISTED.exec(text)?.[1]
+    const folder = await folderFor($, path, listed)
+    const isGone = folder === undefined || !(await $.fs.exists(folder))
+    const open = doc.items.filter(item => !isClosed(item.state)).length
+    await update($, otherList, () => ({
+      path,
+      title: titleOf(text, path),
+      folder: folder ?? listed,
+      isGone,
+      open,
+      total: doc.items.length,
+      mtimeMs,
+      groups: doc.groups,
+      items: doc.items,
+    }))
+    return ''
+  } catch (error) {
+    return `Couldn’t read that list: ${error}`
+  }
+}
+
+/** What a take names in the other list: tasks as drawn (`seen`), ids typed, one whole group (LOOSE for Ungrouped), or every open task. */
+type Taking = { seen?: Seen[]; ids?: number[]; group?: string; isOpen?: true }
+
+/** The items a take names, in file order; a string says why not. */
+function chosen(from: Doc, what: Taking): TodoItem[] | string {
+  if (what.isOpen) return from.items.filter(item => !isClosed(item.state))
+  if (what.group !== undefined) return from.items.filter(item => (item.group ?? LOOSE) === what.group)
+  const at = new Set<number>()
+  for (const id of what.ids ?? []) {
+    const found = from.items.findIndex(item => item.id === id)
+    if (found < 0) return `No todo ${id} in that list.`
+    at.add(found)
+  }
+  for (const seen of what.seen ?? []) {
+    const found = pick(from, -1, seen)
+    if (typeof found === 'string') return found
+    at.add(found)
+  }
+  return [...at].sort((a, b) => a - b).map(n => from.items[n]!)
+}
+
+/**
+ * Copies of `items` added to this list. Each goes to the end of the group with its name here, the name matched in
+ * any case and without spaces at its ends, this list's spelling kept; with no such group, one is made at the end,
+ * with its intro. No near match: nobody picked a group, so a close name would be a guess. Ungrouped stays Ungrouped.
+ * A current task arrives half-done, as a list has one current. Ids are given after.
+ */
+function land(doc: Doc, items: readonly TodoItem[], from: Doc): { arrived: TodoItem[]; into: { name: string; isNew: boolean }[] } {
+  const arrived: TodoItem[] = []
+  const into: { name: string; isNew: boolean }[] = []
+  for (const item of items) {
+    let group = item.group
+    let isNew = false
+    if (group !== undefined) {
+      const wanted = group.trim().toLowerCase()
+      const same = doc.groups.find(name => name.trim().toLowerCase() === wanted)
+      if (same !== undefined) group = same
+      else {
+        doc.groups.push(group)
+        doc.intros[group] = [...(from.intros[group] ?? [])]
+        isNew = true
+      }
+    }
+    const copy: TodoItem = { state: item.state === '*' ? '/' : item.state, text: item.text, notes: [...item.notes], group }
+    doc.items.push(copy)
+    arrived.push(copy)
+    const name = group ?? LOOSE
+    if (!into.some(was => was.name === name)) into.push({ name, isNew })
+  }
+  return { arrived, into }
+}
+
+/** Takes `items` out of their list; a group they leave empty goes with them, as Clear done does. */
+function takeOut(from: Doc, items: readonly TodoItem[]) {
+  const left = new Set(items.flatMap(item => (item.group === undefined ? [] : [item.group])))
+  from.items = from.items.filter(item => !items.includes(item))
+  for (const group of left) {
+    if (from.items.some(item => item.group === group)) continue
+    from.groups = from.groups.filter(name => name !== group)
+    delete from.intros[group]
+  }
+}
+
+/** The ids that arrived, as a bar or a reply says them: todo 12, todo 12–14, or todo 12, 15. */
+function idsSaid(items: readonly TodoItem[]): string {
+  const ids = items.flatMap(item => (item.id === undefined ? [] : [item.id])).sort((a, b) => a - b)
+  if (ids.length === 0) return `${items.length} ${items.length === 1 ? 'task' : 'tasks'}`
+  if (ids.length === 1) return `todo ${ids[0]}`
+  const isRun = ids.every((id, n) => n === 0 || id === ids[n - 1]! + 1)
+  return isRun ? `todo ${ids[0]}–${ids[ids.length - 1]}` : `todo ${ids.join(', ')}`
+}
+
+/** Where they went: into a group, a new one, Ungrouped, or how many. */
+function intoSaid(into: readonly { name: string; isNew: boolean }[]): string {
+  if (into.length === 1) {
+    const [only] = into
+    return only!.name === LOOSE ? 'into Ungrouped' : only!.isNew ? `into a new group, ${only!.name}` : `into ${only!.name}`
+  }
+  const made = into.filter(group => group.isNew).length
+  return `into ${into.length} groups${made > 0 ? `, ${made} new` : ''}`
+}
+
+/** Both files before and after the last move or copy, for Undo. Kept for the session; a reload drops it. */
+let lastMove: { files: { path: string; before?: string; after: string }[] } | undefined
+
+/**
+ * Moves (or copies) what `what` names from the list at `path` into this one: copies land here with new ids, then a
+ * move takes them out there. Undo is offered for both files. Returns what was done, or why not.
+ */
+async function take($: EngineInterface, path: string, what: Taking, isCopy: boolean): Promise<string> {
+  try {
+    const place = await locate($)
+    if (path === place.path) return 'That is this list.'
+    if (!(await $.fs.exists(path))) return 'That list is gone.'
+    const before = await $.fs.read(path)
+    const from = parse(before)
+    const items = chosen(from, what)
+    if (typeof items === 'string') return items
+    if (items.length === 0) return 'Nothing to take: no such tasks there.'
+    const hereBefore = (await $.fs.exists(place.path)) ? await $.fs.read(place.path) : undefined
+    let landed: ReturnType<typeof land> | undefined
+    const said = await change($, doc => {
+      landed = land(doc, items, from)
+    })
+    if (said || !landed) return said || 'Nothing was taken.'
+    const files: { path: string; before?: string; after: string }[] = [{ path: place.path, before: hereBefore, after: await $.fs.read(place.path) }]
+    if (!isCopy) {
+      takeOut(from, items)
+      const after = format(from)
+      await $.fs.write(path, after)
+      files.push({ path, before, after })
+    }
+    const text = `${isCopy ? 'Copied' : 'Moved'} ${idsSaid(landed.arrived)} ${intoSaid(landed.into)}`
+    lastMove = { files }
+    await update($, moved, () => text)
+    await refreshOthers($, true)
+    return text
+  } catch (error) {
+    return `Couldn’t take them: ${error}`
+  }
+}
+
+/** Puts both lists back as they were before the last move or copy: only while neither changed since, so nothing is lost. */
+async function undoMove($: EngineInterface): Promise<string> {
+  const kept = lastMove
+  lastMove = undefined
+  await update($, moved, () => null)
+  if (!kept) return 'Nothing to undo.'
+  for (const file of kept.files) {
+    const now = (await $.fs.exists(file.path)) ? await $.fs.read(file.path) : undefined
+    if (now !== file.after) return 'A list changed after the move, so Undo would lose that change. Nothing was put back.'
+  }
+  for (const file of kept.files) {
+    if (file.before === undefined) await $.fs.remove(file.path)
+    else await $.fs.write(file.path, file.before)
+  }
+  await refresh($, true)
+  return ''
+}
+
+/** Moves a list's file to the Trash (~/.Trash), never this folder's. Returns what was done, or why not. */
+async function trashList($: EngineInterface, path: string): Promise<string> {
+  const place = await locate($)
+  if (path === place.path) return 'That is this list.'
+  if (!(await $.fs.exists(path))) return 'That list is gone already.'
+  const trash = `${home}/.Trash`
+  if (!(await $.fs.exists(trash))) return `No Trash at ${trash}; nothing was deleted.`
+  const title = titleOf(await $.fs.read(path), path)
+  let to = `${trash}/${baseName(path)}`
+  if (await $.fs.exists(to)) to = `${trash}/${baseName(path).replace(/\.md$/, '')} ${Date.now()}.md`
+  const done = await $.process.run(['mv', '-n', path, to])
+  if (done.exitCode !== 0) return `Couldn’t move it to the Trash: ${done.stderr.trim()}`
+  listCounts.delete(path)
+  if ((await read($, otherList))?.path === path) await update($, otherList, () => null)
+  await refreshOthers($, true)
+  return `Moved ${title} to the Trash.`
+}
+
+/** A list's folder as the panel says it: a worktree by its repo, else the path with ~ for home. */
+function placeSaid(folder: string | undefined): string {
+  if (!folder) return 'folder not found'
+  const worktree = /\/([^/]+)\/\.claude\/worktrees\/[^/]+$/.exec(folder)
+  if (worktree) return `${worktree[1]} worktree`
+  return home && (folder === home || folder.startsWith(`${home}/`)) ? `~${folder.slice(home.length)}` : folder
+}
+
+/** When a list last changed, roughly: today, yesterday, 3 days ago, 2 weeks ago, 4 months ago. */
+function agoSaid(mtimeMs: number, now = Date.now()): string {
+  const days = Math.floor((now - mtimeMs) / 86_400_000)
+  if (days < 1) return 'today'
+  if (days < 2) return 'yesterday'
+  if (days < 14) return `${days} days ago`
+  if (days < 60) return `${Math.floor(days / 7)} weeks ago`
+  return `${Math.floor(days / 30)} months ago`
+}
+
+/** The other list a word names: its number in /todo lists, else its title or file name, exactly, then by start, then within. */
+function listNamed(lists: readonly OtherSummary[], word: string): OtherSummary | string {
+  const n = /^\d+$/.test(word) ? Number(word) : undefined
+  if (n !== undefined && n >= 1 && n <= lists.length) return lists[n - 1]!
+  const w = word.toLowerCase()
+  const names = (list: OtherSummary) => [list.title.toLowerCase(), baseName(list.path).replace(/\.md$/, '').toLowerCase()]
+  const found =
+    lists.find(list => names(list).some(name => name === w)) ??
+    lists.find(list => names(list).some(name => name.startsWith(w))) ??
+    lists.find(list => names(list).some(name => name.includes(w)))
+  return found ?? `No other list “${word}”. See them with /todo lists.`
+}
+
+// -----------------------------------------------------------------------------
 // Reading and changing it
 // -----------------------------------------------------------------------------
 
@@ -457,8 +811,13 @@ function stopUnwatchedLook() {
   unwatchedLook = undefined
 }
 
-/** Reads the list when its file changed, or always with `force`. */
+/** Reads the list when its file changed, or always with `force`; then the other lists. */
 async function refresh($: EngineInterface, force = false): Promise<void> {
+  await refreshList($, force)
+  await refreshOthers($, force)
+}
+
+async function refreshList($: EngineInterface, force: boolean): Promise<void> {
   try {
     const place = await locate($)
     const exists = await $.fs.exists(place.path)
@@ -469,7 +828,9 @@ async function refresh($: EngineInterface, force = false): Promise<void> {
     if (!force && isShown && place.path === lastPath && mtime === lastMtime) return
     const doc = exists ? parse(await $.fs.read(place.path)) : undefined
     const old = !exists ? await oldLists($, place.folder) : []
-    await update($, view, () => ({
+    await update($, view, was => ({
+      others: was.others,
+      noticeHidden: was.noticeHidden,
       path: place.path,
       folder: baseName(place.folder),
       groups: doc?.groups ?? [],
@@ -852,6 +1213,8 @@ const USAGE = [
   '/todo clear [@group] [keep <n>]  remove done and skipped items (a group left empty goes too)',
   '/todo renumber            give the items 1, 2, 3… in file order (asks first)',
   '/todo open | path         open the file, or show where it is',
+  '/todo lists               the other folders’ lists, those whose folder is gone first',
+  '/todo take <list> <ids|@group|open> [copy]  move tasks here from another list (its number in /todo lists, or a word of its name); copy leaves them there too',
   '/todo help                what each state and command does',
   '@-                        Ungrouped, the items above the first group: mv 12 @-, @-! its top, clear @-',
 ].join('\n')
@@ -946,6 +1309,9 @@ const HELP_SECTIONS: readonly { title: string; rows: readonly (readonly [string,
       ['/todo', 'open the pane'],
       ['/todo open', 'open the file'],
       ['/todo path', 'show where it is'],
+      ['/todo lists', 'other folders’ lists, gone folders first'],
+      ['/todo take 2 4 6', 'move todo 4 and 6 here from list 2'],
+      ['/todo take 2 @ux copy', 'copy a group here; open: every open task'],
       ['/todo help', 'this'],
     ],
   },
@@ -1410,6 +1776,40 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
       }
       await $.process.run(['open', place.path])
       return `Opened ${place.path}`
+    }
+    case 'lists': {
+      const lists = await otherLists($)
+      if (lists.length === 0) return `No other lists in ${listsFolder}.`
+      return [
+        `Other lists in ${listsFolder}${lists.some(list => list.isGone) ? ', those whose folder is gone first' : ''}:`,
+        ...lists.map(
+          (list, n) =>
+            `${n + 1}. ${list.title} · ${list.isGone ? 'folder gone · ' : ''}${list.open > 0 ? `${list.open} open` : 'nothing open'} · ${placeSaid(list.folder)}`,
+        ),
+        'Take tasks from one: /todo take <n> <ids|@group|open> [copy]',
+      ].join('\n')
+    }
+    case 'take': {
+      const isCopy = rest.includes('copy')
+      const [which, ...picks] = rest.filter(word => word !== 'copy')
+      const usage = 'Usage: /todo take <list> <ids|@group|open> [copy]; /todo lists names them.'
+      if (!which || picks.length === 0) return usage
+      const list = listNamed(await otherLists($), which)
+      if (typeof list === 'string') return list
+      if (picks.length === 1 && picks[0] === 'open') return take($, list.path, { isOpen: true }, isCopy)
+      const asked = groupIn(picks[0])
+      if (asked) {
+        if (picks.length > 1) return usage
+        if (!asked.name) return NO_NAME
+        if (asked.isLoose) return take($, list.path, { group: LOOSE }, isCopy)
+        const from = parse(await $.fs.read(list.path))
+        const group = findGroup(from, asked.name)
+        if (group === undefined) return `No group "${asked.name}" in ${list.title}. Groups: ${from.groups.join(', ') || 'none'}; @- is Ungrouped.`
+        return take($, list.path, { group }, isCopy)
+      }
+      const ids = picks.map(idIn)
+      if (ids.some(id => id === undefined)) return usage
+      return take($, list.path, { ids: ids as number[] }, isCopy)
     }
     case 'path':
       return (await locate($)).path
@@ -1958,6 +2358,61 @@ export const register: Register = (on, options) => {
       await update($, isHelpOpen, was => !was)
     }
     const clearedCount = await read($, cleared)
+    const movedText = await read($, moved)
+    // Other lists: the panel, the list it shows, and the lists from removed folders still holding open tasks.
+    const panel = await read($, othersPanel)
+    const shownOther = panel?.path ? await read($, otherList) : null
+    const others = current.others ?? []
+    const waiting = others.filter(list => list.isGone && list.open > 0)
+    const setPanel = async (change: (was: OthersPanel) => OthersPanel) => {
+      await update($, othersPanel, was => (was ? change(was) : was))
+    }
+    const freshPanel = (path: string | null): OthersPanel => ({ path, isMenuOpen: false, bar: null, toggled: [], showDone: [], isDeleting: false })
+    /** Opens the panel on the lists, or on one of them. Reordering ends, as Help's opening ends it. */
+    const openOthers = async (path: string | null) => {
+      await stopSorting()
+      await update($, othersPanel, () => freshPanel(path))
+      await update($, otherList, () => null)
+      if (path) await say(await loadOther($, path))
+      await refreshOthers($, true)
+    }
+    const closeOthers = async () => {
+      await update($, othersPanel, () => null)
+      await update($, otherList, () => null)
+    }
+    const showList = (path: string) => async () => {
+      await setPanel(() => freshPanel(path))
+      await say(await loadOther($, path))
+    }
+    const backToLists = async () => {
+      await setPanel(() => freshPanel(null))
+      await update($, otherList, () => null)
+      await refreshOthers($, true)
+    }
+    /** Move or Copy here from the list shown: the strip or menu closes, the bar under the field tells what came. */
+    const takeHere = (what: Taking, isCopy: boolean) => async () => {
+      if (!shownOther) return
+      await setPanel(was => ({ ...was, bar: null, isMenuOpen: false }))
+      const said = await take($, shownOther.path, what, isCopy)
+      if (!/^(Moved|Copied) /.test(said)) await say(said)
+    }
+    const deleteShown = async () => {
+      if (!shownOther) return
+      const said = await trashList($, shownOther.path)
+      await say(said)
+      if (said.startsWith('Moved ')) await backToLists()
+      else await setPanel(was => ({ ...was, isDeleting: false }))
+    }
+    /** ✕ on the notice: hidden until what waits changes, in any session. */
+    const hideNotice = async () => {
+      try {
+        await $.store.set(NOTICE_KEY, waitingKey(others))
+      } catch {
+        // Hidden this session at least.
+      }
+      await update($, view, was => ({ ...was, noticeHidden: true }))
+    }
+    const undoMoved = async () => say(await undoMove($))
     /**
      * A tag as a button. The terminal colours it blue (`ide`): there blue means a tag and nothing else. A
      * desktop draws its own native button and leaves the label uncoloured, so there it is dim, at full
@@ -2158,12 +2613,12 @@ export const register: Register = (on, options) => {
     const offered = [...tags, ...allTags.filter(tag => !tags.includes(tag))].slice(0, MAX_TAG_CHIPS)
     // The terminal menu's inner width, in cells: its longest entry, label, gap and hint. Every label it can show.
     const menuColumns = Math.max(
-      ...[sorting ? 'Stop reordering ▲▼' : 'Reorder… ▲▼', 'Collapse notes', 'Hide done ✓', `Clear done… ${closed}`, 'Open file ↗', 'Help & shortcuts ✓'].map(
+      ...[sorting ? 'Stop reordering ▲▼' : 'Reorder… ▲▼', 'Collapse notes', 'Hide done ✓', `Clear done… ${closed}`, 'Open file ↗', waiting.length > 0 ? `Other lists… ${waiting.length} to review` : 'Other lists… ✓', 'Help & shortcuts ✓'].map(
         label => label.length,
       ),
     )
     /** A ⋯ menu row: the entry, then a dim hint or mark at its trailing edge. */
-    const menuRow = (key: string, label: string, onPress: () => Promise<unknown>, hint?: string, hintColor?: 'success') => (
+    const menuRow = (key: string, label: string, onPress: () => Promise<unknown>, hint?: string, hintColor?: 'success' | 'warning') => (
       <Box
         key={`${key}-row`}
         flexDirection="row"
@@ -2181,6 +2636,283 @@ export const register: Register = (on, options) => {
         )}
       </Box>
     )
+    /** A ✕ to close a panel: in the terminal the space before is part of the button, two cells to press. */
+    const closeButton = (key: string, label: string, onPress: () => Promise<void>) => (
+      <Button key={key} label={label} plain dimColor onPress={onPress}>
+        {isTerminal ? ' ✕' : '✕'}
+      </Button>
+    )
+    /** The strip a ⋯ opens in the panel: Move and Copy, bordered as a row's strip is. */
+    const takeStrip = (key: string, what: Taking, noun: string, indent: number) => (
+      <Box
+        key={`todo-other-bar-${key}`}
+        flexDirection="row"
+        flexWrap="wrap"
+        gap="sm"
+        alignItems="center"
+        alignSelf="flex-start"
+        marginLeft={indent}
+        marginTop={isTerminal ? 0 : 'xs'}
+        marginBottom={isTerminal ? 0 : 'xs'}
+        {...(isTerminal
+          ? { borderStyle: 'round' as const, borderDimColor: true, paddingX: 1, columnGap: 2, rowGap: 0 }
+          : { borderStyle: 'single' as const, borderColor: MENU_BORDER, paddingX: 'sm' as const, paddingY: 'xs' as const })}
+      >
+        <Button key={`todo-other-move-${key}`} plain onPress={takeHere(what, false)}>
+          <Text size="caption">{`↓ Move ${noun}here`}</Text>
+        </Button>
+        <Button key={`todo-other-copy-${key}`} plain onPress={takeHere(what, true)}>
+          <Text size="caption">{`⧉ Copy ${noun}here`}</Text>
+        </Button>
+      </Box>
+    )
+    const toggleBar = (key: string) => async () => {
+      await setPanel(was => ({ ...was, bar: was.bar === key ? null : key, isMenuOpen: false }))
+    }
+    /** A ⋯ in the panel, bold in the terminal while its strip is open. */
+    const moreButton = (key: string, label: string, isOpen: boolean, onPress: () => Promise<void>) => (
+      <Button key={key} label={label} plain dimColor={!isOpen} onPress={onPress}>
+        <Text bold={isTerminal && isOpen}>{isTerminal ? ' ⋯' : '⋯'}</Text>
+      </Button>
+    )
+    /** The lists: each with its folder, when it changed, and what is open; the gone ones first, set apart by a rule. */
+    const listsView = () => [
+      <Box key="todo-others-head" flexDirection="row" justifyContent="space-between" alignItems="center">
+        <Text weight="semibold" bold>Other lists</Text>
+        {closeButton('todo-others-close', 'Close other lists', closeOthers)}
+      </Box>,
+      <Text key="todo-others-about" size="caption" dimColor wrap="wrap">
+        {others.length === 0
+          ? `No other lists yet. Each folder you open a session in gets its own list, kept in ${listsFolder}.`
+          : `${others.length} ${others.length === 1 ? 'list' : 'lists'} in ${listsFolder}.${others.some(list => list.isGone) ? ' Folders that are gone come first.' : ''}`}
+      </Text>,
+      ...others.flatMap((list, n) => [
+        ...(n > 0 && others[n - 1]!.isGone && !list.isGone ? [rule(`todo-others-rule-${n}`)] : []),
+        <Box key={`todo-other-${n}`} flexDirection="row" justifyContent="space-between" alignItems="flex-start" gap="sm" marginTop={isTerminal ? 0 : 'xs'}>
+          <Box flexDirection="column" flexShrink={1} minWidth={0}>
+            <Box flexDirection="row" alignItems="center" columnGap={isTerminal ? 1 : 'xs'} flexWrap="wrap">
+              <Button key={`todo-other-open-${n}`} label={`Show ${list.title}`} plain onPress={showList(list.path)}>
+                {isTerminal ? `› ${list.title}` : list.title}
+              </Button>
+              {list.isGone && <Text size="caption" color="warning">folder gone</Text>}
+            </Box>
+            <Text size="caption" dimColor wrap="truncate-end">{`${placeSaid(list.folder)} · ${agoSaid(list.mtimeMs)}`}</Text>
+          </Box>
+          <Box flexShrink={0}>
+            <Text size="caption" dimColor={list.open === 0} tabular>{list.open > 0 ? `${list.open} open` : 'nothing open'}</Text>
+          </Box>
+        </Box>,
+      ]),
+    ]
+    /** One list, read-only: every task and group has ⋯ to move or copy it here; the list's own ⋯ for all of it. */
+    const listView = () => {
+      const other = shownOther
+      /** A lock beside the list's title: it is read-only here (the line at the end says so in words). */
+      const readOnlyBadge = (
+        <Box key="todo-other-readonly-badge" flexShrink={0}>
+          <Text size="caption" dimColor>🔒</Text>
+        </Box>
+      )
+      const head = (title: string, isGone: boolean, open?: number) => (
+        <Box key="todo-other-head" flexDirection="row" justifyContent="space-between" alignItems="center" gap="sm">
+          <Box flexDirection="row" alignItems="center" columnGap={isTerminal ? 1 : 'xs'} flexShrink={1} minWidth={0}>
+            <Button key="todo-other-back" label="Back to other lists" plain dimColor onPress={backToLists}>
+              ‹
+            </Button>
+            <Box flexShrink={1} minWidth={0}>
+              <Text weight="semibold" bold wrap="truncate-end">
+                {title}
+                {!isGone && open !== undefined && <Text dimColor weight="regular" bold={false}>{` · ${open} open`}</Text>}
+              </Text>
+            </Box>
+            {isGone && <Text size="caption" color="warning">folder gone</Text>}
+            {other && readOnlyBadge}
+          </Box>
+          <Box flexDirection="row" gap="sm" flexShrink={0} alignItems="center">
+            {other && headerToggle('todo-other-menu', '⋯', 'More for this list', panel!.isMenuOpen, async () => void (await setPanel(was => ({ ...was, isMenuOpen: !was.isMenuOpen, isDeleting: false, bar: null }))), undefined, '⋯')}
+            {closeButton('todo-others-close', 'Close other lists', closeOthers)}
+          </Box>
+        </Box>
+      )
+      if (!other) return [head('Other lists', false), <Text key="todo-other-gone" size="caption" dimColor>That list is gone.</Text>]
+      const openHere = other.items.filter(item => !isClosed(item.state)).length
+      const closedHere = other.items.length - openHere
+      const otherMenuColumns = Math.max(...[`Move open here ${openHere}`, `Copy open here ${openHere}`, 'Open file ↗', 'Delete list…'].map(label => label.length))
+      const otherMenuRow = (key: string, label: string, act: () => Promise<unknown>, hint?: string) => (
+        <Box key={`${key}-row`} flexDirection="row" justifyContent="space-between" alignItems="center" gap="sm">
+          <Button
+            key={key}
+            plain
+            onPress={async () => {
+              await setPanel(was => ({ ...was, isMenuOpen: false }))
+              await act()
+            }}
+          >
+            {label}
+          </Button>
+          {hint !== undefined && <Text size="caption" dimColor tabular>{hint}</Text>}
+        </Box>
+      )
+      const parts = sections({ groups: other.groups, items: other.items } as TodoView)
+      return [
+        head(other.title, other.isGone, openHere),
+        <Text key="todo-other-where" size="caption" dimColor wrap="truncate-end">{`${placeSaid(other.folder)}${other.isGone ? ', removed' : ''} · ${agoSaid(other.mtimeMs)}`}</Text>,
+        ...(panel!.isMenuOpen
+          ? [
+              <Box key="todo-other-menu-block" alignSelf="flex-end" width={isTerminal ? otherMenuColumns + 4 : undefined} flexDirection="column" borderStyle="round" borderDimColor={isTerminal} borderColor={isTerminal ? undefined : MENU_BORDER} paddingX={1}>
+                {openHere > 0 && otherMenuRow('todo-other-move-open', 'Move open here', takeHere({ isOpen: true }, false), String(openHere))}
+                {openHere > 0 && otherMenuRow('todo-other-copy-open', 'Copy open here', takeHere({ isOpen: true }, true), String(openHere))}
+                {openHere > 0 && (
+                  <Box key="todo-other-menu-sep" flexDirection="column" width="100%" marginTop={isTerminal ? 0 : 'xs'} marginBottom={isTerminal ? 0 : 'xs'}>
+                    {isTerminal ? <Text key="todo-other-menu-rule" dimColor>{'─'.repeat(otherMenuColumns)}</Text> : rule('todo-other-menu-rule')}
+                  </Box>
+                )}
+                {otherMenuRow('todo-other-file', 'Open file', async () => void (await $.process.run(['open', other.path])), '↗')}
+                {otherMenuRow('todo-other-delete', 'Delete list…', async () => setPanel(was => ({ ...was, isDeleting: true })))}
+              </Box>,
+            ]
+          : []),
+        ...(panel!.isDeleting
+          ? [
+              <Box key="todo-other-delete-ask" flexDirection="column" borderStyle="round" borderDimColor={isTerminal} paddingX={1} gap="xs">
+                <Text size="caption" wrap="wrap">
+                  {`Delete ${other.title}? ${other.items.length === 0 ? 'It has no tasks.' : `${openHere} open and ${closedHere} done go with it.`}`}
+                </Text>
+                <Text size="caption" dimColor wrap="wrap">
+                  {`The file moves to the Trash.${other.isGone ? '' : ' Its folder still exists: the next session there starts an empty list.'}`}
+                </Text>
+                <Box flexDirection="row" gap="sm" alignItems="center">
+                  <Button key="todo-other-delete-yes" onPress={deleteShown}>
+                    Delete list
+                  </Button>
+                  <Button key="todo-other-delete-no" plain dimColor onPress={async () => setPanel(was => ({ ...was, isDeleting: false }))}>
+                    Cancel
+                  </Button>
+                </Box>
+              </Box>,
+            ]
+          : []),
+        ...(other.items.length === 0
+          ? [
+              <Text key="todo-other-empty" size="caption" dimColor>Nothing in this list.</Text>,
+              ...(panel!.isDeleting
+                ? []
+                : [
+                    <Box key="todo-other-empty-delete" alignSelf="flex-end">
+                      <Button key="todo-other-delete-empty" onPress={async () => setPanel(was => ({ ...was, isDeleting: true }))}>
+                        Delete list…
+                      </Button>
+                    </Box>,
+                  ]),
+            ]
+          : []),
+        ...parts.map((part, at) => {
+          const name = part.group ?? LOOSE
+          // The first section open, the rest closed, so a long list stays short above your own; a press flips one.
+          const isFolded = part.title !== undefined && (at > 0) !== panel!.toggled.includes(name)
+          const showsClosed = panel!.showDone.includes(name)
+          const closedRows = part.rows.filter(row => isClosed(row.item.state))
+          const rows = showsClosed ? part.rows : part.rows.filter(row => !isClosed(row.item.state))
+          const groupBar = `g:${name}`
+          return (
+            <Box key={`todo-other-group-${at}`} flexDirection="column" marginTop={isTerminal ? (at > 0 ? 1 : 0) : 'xs'}>
+              {part.title !== undefined && (
+                <Box key={`todo-other-head-${at}`} flexDirection="row" justifyContent="space-between" alignItems="center" gap="sm">
+                  <Box flexDirection="row" alignItems="center" flexShrink={1} minWidth={0}>
+                    <Box flexShrink={0} marginLeft={isTerminal ? 0 : DESKTOP_BUTTON_INSET}>
+                      <Button
+                        key={`todo-other-fold-${at}`}
+                        label={isFolded ? 'Open group' : 'Close group'}
+                        plain
+                        dimColor
+                        onPress={async () =>
+                          setPanel(was => ({ ...was, toggled: was.toggled.includes(name) ? was.toggled.filter(g => g !== name) : [...was.toggled, name] }))
+                        }
+                      >
+                        {`${triangle(!isFolded)} `}
+                      </Button>
+                    </Box>
+                    <Box flexShrink={1} minWidth={0}>
+                      <Text weight="semibold" bold wrap="truncate-end">{part.title}</Text>
+                    </Box>
+                  </Box>
+                  <Box flexDirection="row" alignItems="center" columnGap={isTerminal ? 1 : 'xs'} flexShrink={0}>
+                    <Text size="caption" dimColor tabular>{`${closedRows.length}/${part.rows.length}`}</Text>
+                    {moreButton(`todo-other-more-g${at}`, `Actions for group ${part.title}`, panel!.bar === groupBar, toggleBar(groupBar))}
+                  </Box>
+                </Box>
+              )}
+              {/* The same rule as the pane's own groups: on the desktop with a little space above it. */}
+              {part.title !== undefined &&
+                (isTerminal ? (
+                  rule(`todo-other-rule-g${at}`)
+                ) : (
+                  <Box key={`todo-other-rule-box-g${at}`} flexDirection="column" width="100%" marginTop="xs" marginBottom={isFolded ? 0 : 'xs'}>
+                    {rule(`todo-other-rule-g${at}`)}
+                  </Box>
+                ))}
+              {panel!.bar === groupBar && takeStrip(`g${at}`, { group: name }, 'group ', 0)}
+              {!isFolded &&
+                rows.map(({ item, i }, n) => {
+                  const key = rowKey(item, i)
+                  const bar = `t:${key}`
+                  const isDone = isClosed(item.state)
+                  return (
+                    // Spaced as the pane's own rows: a step between rows on the desktop.
+                    <Box key={`todo-other-row-${key}`} flexDirection="column" marginTop={!isTerminal && n > 0 ? 'xs' : 0}>
+                      <Box flexDirection="row" alignItems="flex-start" gap="sm">
+                        <Box width={isTerminal ? 2 : 3} flexShrink={0}>
+                          {/* Dim, unlike the pane's own glyphs, which are buttons: nothing here ticks. */}
+                          <Text color={GLYPH_COLOR[item.state]} dimColor>{GLYPH[item.state]}</Text>
+                        </Box>
+                        <Box flexGrow={1} flexShrink={1} minWidth={0}>
+                          <Text dimColor={isDone}>
+                            {item.state === '-' ? <Text strikethrough>{shownTitle(item.text)}</Text> : shownTitle(item.text)}
+                            <Text size="caption" dimColor tabular>{idTag(item)}</Text>
+                          </Text>
+                        </Box>
+                        <Box flexShrink={0}>
+                          {moreButton(`todo-other-more-${key}`, `Actions for todo ${item.id ?? '·'}`, panel!.bar === bar, toggleBar(bar))}
+                        </Box>
+                      </Box>
+                      {panel!.bar === bar && takeStrip(key, { seen: [{ id: item.id, text: item.text, group: item.group }] }, '', 2)}
+                    </Box>
+                  )
+                })}
+              {!isFolded && closedRows.length > 0 && (
+                <Box key={`todo-other-done-${at}`} marginLeft={isTerminal ? 2 : 0}>
+                  <Button
+                    key={`todo-other-show-done-${at}`}
+                    plain
+                    dimColor
+                    onPress={async () =>
+                      setPanel(was => ({ ...was, showDone: showsClosed ? was.showDone.filter(g => g !== name) : [...was.showDone, name] }))
+                    }
+                  >
+                    <Text size="caption">{showsClosed ? `✓ ${closedRows.length} done · hide` : `✓ ${closedRows.length} done · show`}</Text>
+                  </Button>
+                </Box>
+              )}
+            </Box>
+          )
+        }),
+        ...(other.isGone && openHere > 0
+          ? [
+              <Box key="todo-other-foot" flexDirection="row" justifyContent="space-between" alignItems="center" gap="sm" marginTop={isTerminal ? 1 : 'xs'}>
+                <Box flexShrink={1} minWidth={0}>
+                  <Text size="caption" dimColor wrap="wrap">Its folder is gone: bring what’s open here.</Text>
+                </Box>
+                <Box flexShrink={0}>
+                  <Button key="todo-other-take-open" variant="primary" onPress={takeHere({ isOpen: true }, false)}>
+                    {`Move ${openHere} open here`}
+                  </Button>
+                </Box>
+              </Box>,
+            ]
+          : []),
+        <Text key="todo-other-readonly" size="caption" dimColor wrap="wrap">You can’t edit this list here, only take tasks out of it.</Text>,
+      ]
+    }
     return (
       <Box flexDirection="column" gap="sm">
         {/* Header: whose list it is and what is open, then ⌕ and ⋯. The engine draws no title while it is the only pane. */}
@@ -2238,6 +2970,14 @@ export const register: Register = (on, options) => {
               )}
             </Box>
             {menuRow('todo-open', 'Open file', async () => void (await runCommand($, 'open')), '↗')}
+            {/* The other folders' lists, to look at and take tasks from; how many from removed folders wait. */}
+            {menuRow(
+              'todo-others',
+              'Other lists…',
+              panel ? closeOthers : async () => openOthers(null),
+              panel ? '✓' : waiting.length > 0 ? `${waiting.length} to review` : undefined,
+              panel ? 'success' : waiting.length > 0 ? 'warning' : undefined,
+            )}
             {/* ⓘ as beside the add field, in the column of Open file's ↗; ✓ while Help shows. */}
             {menuRow('todo-help', 'Help & shortcuts', toggleHelp, showsHelp ? '✓' : 'ⓘ', showsHelp ? 'success' : undefined)}
           </Box>
@@ -2319,6 +3059,21 @@ export const register: Register = (on, options) => {
               <Text size="caption" dimColor wrap="wrap">The ^12 after a title is its id; it stays as items move.</Text>
               <Text size="caption" dimColor>Every command: /todo help</Text>
             </Box>
+          </Box>
+        )}
+
+        {/* Other lists, from ⋯: the other folders' lists, or one of them read-only, in the menu's border; ✕ closes it. */}
+        {panel && current.path && (
+          <Box
+            key="todo-others-block"
+            flexDirection="column"
+            gap={isTerminal ? 0 : 'xs'}
+            borderStyle="round"
+            borderDimColor={isTerminal}
+            borderColor={isTerminal ? undefined : MENU_BORDER}
+            paddingX={1}
+          >
+            {panel.path === null ? listsView() : listView()}
           </Box>
         )}
 
@@ -2452,6 +3207,21 @@ export const register: Register = (on, options) => {
           </Box>
         )}
 
+        {/* Lists from removed folders still holding open tasks: one line under the field, until ✕ hides it. */}
+        {current.path && !panel && !sorting && waiting.length > 0 && !current.noticeHidden && (
+          <Box key="todo-notice" flexDirection="row" justifyContent="space-between" alignItems="center" gap="sm">
+            <Box flexDirection="row" alignItems="center" columnGap={isTerminal ? 1 : 'xs'} flexWrap="wrap" flexShrink={1} minWidth={0}>
+              <Text size="caption" dimColor wrap="wrap">
+                {`${waiting.length === 1 ? '1 list from a removed folder has' : `${waiting.length} lists from removed folders have`} ${waiting.reduce((sum, list) => sum + list.open, 0)} open ${waiting.reduce((sum, list) => sum + list.open, 0) === 1 ? 'task' : 'tasks'} ·`}
+              </Text>
+              <Button key="todo-notice-review" plain onPress={async () => openOthers(waiting.length === 1 ? waiting[0]!.path : null)}>
+                <Text size="caption" color={isTerminal ? 'claude' : undefined} bold>Review</Text>
+              </Button>
+            </Box>
+            <Box flexShrink={0}>{closeButton('todo-notice-hide', 'Hide this notice', hideNotice)}</Box>
+          </Box>
+        )}
+
         {/* Reordering: what moves (tasks, or groups folded to their headings), the keys, and Done to stop. */}
         {sorting && (
           <Box key="todo-sort-bar" flexDirection="column" gap={isTerminal ? 0 : 'xs'}>
@@ -2516,6 +3286,23 @@ export const register: Register = (on, options) => {
                 <Text color={isTerminal ? 'claude' : undefined} bold={isTerminal}>Undo</Text>
               </Button>
               <Button key="todo-undo-dismiss" label="Dismiss" plain dimColor onPress={async () => void (await update($, cleared, () => null))}>
+                ✕
+              </Button>
+            </Box>
+          </Box>
+        )}
+
+        {/* A move or copy from another list: what came, with Undo while neither list has changed. */}
+        {movedText !== null && (
+          <Box key="todo-moved-bar" flexDirection="row" justifyContent="space-between" alignItems="center" gap="sm">
+            <Box flexShrink={1} minWidth={0}>
+              <Text size="caption" dimColor wrap="wrap">{movedText}</Text>
+            </Box>
+            <Box flexDirection="row" gap="sm" flexShrink={0}>
+              <Button key="todo-moved-undo" plain onPress={undoMoved}>
+                <Text color={isTerminal ? 'claude' : undefined} bold={isTerminal}>Undo</Text>
+              </Button>
+              <Button key="todo-moved-dismiss" label="Dismiss" plain dimColor onPress={async () => void (await update($, moved, () => null))}>
                 ✕
               </Button>
             </Box>

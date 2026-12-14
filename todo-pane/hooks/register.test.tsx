@@ -86,11 +86,21 @@ function fakeHost(
     files.set(e.path, e.text)
     return { value: undefined }
   })
-  on('fs.list', (_: any, e: any) => ({
-    value: [...files.keys()]
-      .filter(k => k.startsWith(`${e.path}/`) && !k.slice(e.path.length + 1).includes('/'))
-      .map(k => ({ name: k.slice(e.path.length + 1), kind: 'file', size: 1, mtimeMs: 1, isLink: false })),
-  }))
+  // Each file right in the folder, and each folder a file lies deeper in, once.
+  on('fs.list', (_: any, e: any) => {
+    const base = e.path === '/' ? '' : e.path
+    const seen = new Map<string, 'file' | 'dir'>()
+    for (const k of files.keys()) {
+      if (!k.startsWith(`${base}/`)) continue
+      const [name, ...deeper] = k.slice(base.length + 1).split('/')
+      if (!seen.has(name!) || deeper.length > 0) seen.set(name!, deeper.length > 0 ? 'dir' : 'file')
+    }
+    return { value: [...seen].map(([name, kind]) => ({ name, kind, size: 1, mtimeMs: 1, isLink: false })) }
+  })
+  on('fs.remove', (_: any, e: any) => {
+    files.delete(e.path)
+    return { value: undefined }
+  })
   // The account's store, each key with a version, as sessions share it.
   const store = new Map<string, { value: unknown; version: number }>()
   const storeIs = { broken: false }
@@ -1900,7 +1910,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(lines).toContain('  A question needs a review, or has a question or a doubt.')
     // One column for what each does. No line is broken by hand, and none passes 72, so none wraps beside the pane.
     const rows = lines.filter(line => /^  (\/todo|\S  \[)/.test(line))
-    expect(rows.length).toBe(32)
+    expect(rows.length).toBe(35)
     expect(rows.every(line => line[28] === ' ' && line[29] !== ' ')).toBe(true)
     expect(lines.filter(line => /^ {3,}/.test(line))).toEqual([])
     expect(Math.max(...lines.map(line => line.length))).toBeLessThanOrEqual(72)
@@ -2112,5 +2122,177 @@ test('desktop: ⓘ is a bordered button level with Add Task, at the top of the a
   await ui.press({ key: 'todo-add-help' })
   expect(((await ui.find({ key: 'todo-add-help-box' })) as any)?.props.marginTop).toBe(0.4)
   expect(((await ui.find({ key: 'todo-add-help' })) as any)?.props.variant).toBe('primary')
+  await ui.unmount()
+})
+
+// -----------------------------------------------------------------------------
+// Other lists
+// -----------------------------------------------------------------------------
+
+const LISTS = '/home/me/ClaudeToDos'
+const OLD = `${LISTS}/-src-old.md`
+const LIVE = `${LISTS}/-src-live.md`
+
+/** This list, one whose folder is gone (/src/old), and one whose folder is there (/src/live). */
+function threeLists(here = '- [ ] Here\n'): Map<string, string> {
+  return new Map([
+    [PATH, here],
+    [OLD, '# TODO · old\n\nFolder: /src/old\n\n- [ ] Loose one\n\n## UX\n\n- [*] Wrap chips\n- [ ] Faint titles\n- [x] Bigger close\n'],
+    [LIVE, '# TODO · live\n\nFolder: /src/live\n\n- [x] Shipped\n'],
+    ['/src/live/README.md', 'here'],
+    ['/home/me/.Trash/.keep', ''],
+  ])
+}
+
+test('/todo lists: every other list, those whose folder is gone first; never this one', async ($, on) => {
+  fakeHost(on, threeLists())
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  const said = (await $.command.run({ command: 'todo', args: 'lists' })).text!
+  const lines = said.split('\n')
+  expect(lines[1]).toBe('1. old · folder gone · 3 open · /src/old')
+  expect(lines[2]).toBe('2. live · nothing open · /src/live')
+  expect(said).not.toContain('app')
+})
+
+test('a list without a Folder line is matched to its folder on disk, a level at a time', async ($, on) => {
+  const files = threeLists()
+  files.set(`${LISTS}/-src-my-app-v2.md`, '# TODO · mine\n\n- [ ] One\n')
+  files.set('/src/my.app/v2/index.ts', '')
+  files.set('/src/my-app/README.md', '')
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  const said = (await $.command.run({ command: 'todo', args: 'lists' })).text!
+  expect(said).toContain('mine · 1 open · /src/my.app/v2')
+})
+
+test('/todo take moves a group here as a new one, ids given here; it leaves the other list', async ($, on) => {
+  const files = threeLists()
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  const said = (await $.command.run({ command: 'todo', args: 'take old @ux' })).text!
+  expect(said).toBe('Moved todo 2–4 into a new group, UX')
+  const here = files.get(PATH)!
+  // The current one arrives half-done; the done one comes too, as the whole group was asked for.
+  expect(here).toContain('## UX\n- [/] Wrap chips ^2\n- [ ] Faint titles ^3\n- [x] Bigger close ^4\n')
+  expect(files.get(OLD)).not.toContain('## UX')
+  expect(files.get(OLD)).toContain('- [ ] Loose one')
+})
+
+test('/todo take: a group of the same name here, in any case, takes them at its end; no near match', async ($, on) => {
+  const files = threeLists('- [ ] Here\n\n## ux\n- [ ] Mine\n\n## UX polish\n- [ ] Other\n')
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  expect((await $.command.run({ command: 'todo', args: 'take old open copy' })).text).toBe('Copied todo 4–6 into 2 groups')
+  const here = files.get(PATH)!
+  expect(here).toContain('- [ ] Here ^1\n- [ ] Loose one ^4\n')
+  expect(here).toContain('## ux\n- [ ] Mine ^2\n- [/] Wrap chips ^5\n- [ ] Faint titles ^6\n')
+  expect(here).not.toContain('## UX\n')
+  // Copied: the other list is as it was.
+  expect(files.get(OLD)).toContain('- [*] Wrap chips')
+})
+
+test('/todo take by id, and what it refuses', async ($, on) => {
+  const files = threeLists()
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  expect((await $.command.run({ command: 'todo', args: 'take old 9' })).text).toBe('No todo 9 in that list.')
+  expect((await $.command.run({ command: 'todo', args: 'take nowhere 1' })).text).toContain('No other list “nowhere”')
+  expect((await $.command.run({ command: 'todo', args: 'take old @nope' })).text).toContain('No group "nope" in old')
+  expect((await $.command.run({ command: 'todo', args: 'take 1 1' })).text).toBe('Moved todo 2 into Ungrouped')
+  expect(files.get(OLD)).not.toContain('Loose one')
+})
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface}: Other lists in ⋯ lists them, opens one read-only, moves a task here, and Undo puts both back`, async ($, on) => {
+    const files = threeLists()
+    fakeHost(on, files)
+    await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await ui.press({ key: 'todo-menu' })
+    // One list from a removed folder has open tasks: the entry says so.
+    expect(await ui.find({ type: 'Text', text: '1 to review' })).toBeTruthy()
+    await ui.press({ key: 'todo-others' })
+    expect(await ui.find({ key: 'todo-others-block' })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: 'folder gone' })).toBeTruthy()
+    await ui.press({ key: 'todo-other-open-0' })
+    // Read-only: no checkbox to press, a ⋯ on each task; the first section open, the group after it closed.
+    expect(await ui.find({ key: 'todo-other-more-1' })).toBeTruthy()
+    expect(await ui.find({ key: 'todo-other-more-2' })).toBeFalsy()
+    await ui.press({ key: 'todo-other-fold-1' })
+    await ui.press({ key: 'todo-other-more-3' })
+    await ui.press({ key: 'todo-other-move-3' })
+    expect(files.get(PATH)).toContain('## UX\n- [ ] Faint titles ^2\n')
+    expect(files.get(OLD)).not.toContain('Faint titles')
+    expect(await ui.find({ type: 'Text', text: 'Moved todo 2 into a new group, UX' })).toBeTruthy()
+    // Done tasks start folded in the list shown.
+    expect(await ui.find({ type: 'Text', text: '✓ 1 done · show' })).toBeTruthy()
+    const before = files.get(PATH)
+    await ui.press({ key: 'todo-moved-undo' })
+    expect(files.get(OLD)).toContain('- [ ] Faint titles ^3')
+    expect(files.get(PATH)).not.toBe(before)
+    expect(files.get(PATH)).not.toContain('Faint titles')
+    await ui.unmount()
+  })
+
+  test(`${surface}: a list whose folder is gone offers Move N open here; the list's ⋯ deletes it, to the Trash, after asking`, async ($, on) => {
+    const files = threeLists()
+    fakeHost(on, files)
+    await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await choose(ui, 'todo-others')
+    await ui.press({ key: 'todo-other-open-0' })
+    await ui.press({ key: 'todo-other-take-open' })
+    expect(files.get(PATH)).toContain('- [ ] Here ^1\n- [ ] Loose one ^2\n')
+    expect(files.get(PATH)).toContain('## UX\n- [/] Wrap chips ^3\n- [ ] Faint titles ^4\n')
+    // Nothing open is left, so no button now; the done one stays there.
+    expect(await ui.find({ key: 'todo-other-take-open' })).toBeFalsy()
+    expect(files.get(OLD)).toContain('- [x] Bigger close')
+    await ui.press({ key: 'todo-other-menu' })
+    await ui.press({ key: 'todo-other-delete' })
+    expect(await ui.find({ type: 'Text', text: 'Delete old? 0 open and 1 done go with it.' })).toBeTruthy()
+    await ui.press({ key: 'todo-other-delete-yes' })
+    expect(files.has(OLD)).toBe(false)
+    expect(files.has('/home/me/.Trash/-src-old.md')).toBe(true)
+    // Back on the lists, the deleted one gone from them.
+    expect(await ui.find({ key: 'todo-other-open-1' })).toBeFalsy()
+    await ui.unmount()
+  })
+
+  test(`${surface}: the notice under the field names what waits in removed folders; ✕ hides it until that changes`, async ($, on) => {
+    const files = threeLists()
+    const host = fakeHost(on, files)
+    await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ type: 'Text', text: '1 list from a removed folder has 3 open tasks ·' })).toBeTruthy()
+    await ui.press({ key: 'todo-notice-hide' })
+    expect(await ui.find({ key: 'todo-notice' })).toBeFalsy()
+    expect(host.store.get('notice-hidden')?.value).toBe(`${OLD}:3`)
+    // A new open task there brings it back.
+    files.set(OLD, `${files.get(OLD)}- [ ] Another\n`)
+    await $.command.run({ command: 'todo', args: 'add Poke' })
+    expect(await ui.find({ type: 'Text', text: '1 list from a removed folder has 4 open tasks ·' })).toBeTruthy()
+    // Review opens that list in the panel.
+    await ui.press({ key: 'todo-notice-review' })
+    expect(await ui.find({ key: 'todo-other-head' })).toBeTruthy()
+    expect(await ui.find({ key: 'todo-other-readonly-badge' })).toBeTruthy()
+    await ui.unmount()
+  })
+}
+
+test('Undo refuses once a list changed after the move', async ($, on) => {
+  const files = threeLists()
+  fakeHost(on, files)
+  const toasts: string[] = []
+  on('ui.toast', (_: any, e: any) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await $.command.run({ command: 'todo', args: 'take old 1' })
+  files.set(OLD, `${files.get(OLD)}- [ ] Edited since\n`)
+  await ui.press({ key: 'todo-moved-undo' })
+  expect(toasts.join('\n')).toContain('Nothing was put back')
+  expect(files.get(PATH)).toContain('Loose one')
   await ui.unmount()
 })
