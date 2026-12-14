@@ -26,6 +26,11 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
 ```
 
 - Order is priority. `## Name` headings group the items under them. Lines indented under an item are its notes.
+- To add a group, type `## Name` in the add field, or send `/todo add ## Name`: the file's own spelling, at the end
+  of the list, any number of words (`## Release 1.0`). To rename one, `/todo edit @group` puts its title in the
+  prompt box: change it and send it, or send `/todo edit @group <new title>`. A title is one line, and only its
+  `## ` lines change, so its items, intro, place and fold stay. In the desktop app a group's title has ✎ Rename
+  on hover, which does the same.
 - Each item ends with its id, ` ^12` (Obsidian's block-id spelling; a non-numeric one such as `^abc` stays part of
   the title). The pane draws it muted after the title, `Fix login ^12`, and commands take `12` or `^12`. An id stays
   with its item as items move, are added or removed, so "todo 12" in a chat or a note keeps meaning the same item.
@@ -128,7 +133,13 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
   a group titled Ungrouped, with the same summary, fold and Clear Done; with no groups, untitled as before.
   `@-` names it wherever `@group` goes: `mv 12 @-`, `@-!` for its top, `clear @-`.
 - The field to add an item sits at the top, under the header: start it with `@group`, `@-`, `<4` or `>4` to say
-  where, as `/todo add` does (only the first word says where; Ungrouped otherwise). In the terminal the field is
+  where, as `/todo add` does (only the first word says where; Ungrouped otherwise), or type `## Name` for a group.
+  In the desktop app the field is two lines tall and fills the pane's width up to ⓘ, so a long title wraps instead
+  of scrolling, and Shift+Enter
+  starts a new line: each line after the first is a note on the task.
+  **ⓘ** beside it opens Help, whose first section lists what the field takes; it is drawn as selected while Help
+  shows, and closes it again. An add that is refused (a group that doesn't exist yet, a typo) keeps what you typed,
+  and the message says how to make the group: fix it, or add `## Name`, and send it again. In the terminal the field is
   labelled Add Task and the search field is framed, as an empty field there is dim text alone. **Open file**, in
   ⋯, opens the list in the app that opens `.md` files.
 - In the Claude desktop app, minimize the pane to a widget: it shows the current item (▶ and its title in the
@@ -136,15 +147,26 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
 
 Commands: `/todo` (open the pane), `/todo add [<id|>id|@group] <text> [^n]` (where it goes, as `mv` says it:
 `<4` just before todo 4, `>4` just after it, taking its group; `@group` the group's end, `@group!` its top; the
-end of Ungrouped by default; `^n` picks a free id up to the next one), `/todo group <name>`,
+end of Ungrouped by default; `^n` picks a free id up to the next one; each line after the first is a note),
+`/todo add ## <name>` (a new group),
 `/todo start|half|ask|done|skip|reset <id> [<id>…]` (or `* / ? x - o`), `/todo mv <id> <id|>id|@group`
 (`<4` just before todo 4, `>4` just after it, taking its group; `@group` the group's end, `@group!` or `mv!`
-its top), `/todo mv @group <@other|>@other` (a whole group, just before or after another), `/todo edit <id>`, `/todo note <id> <text>` (add a line to its description, after its last one),
+its top), `/todo mv @group <@other|>@other` (a whole group, just before or after another), `/todo edit <id>`, `/todo edit @group [<title>]` (rename it), `/todo note <id> <text>` (add a line to its description, after its last one),
 `/todo rm <id>`, `/todo rm @group` (its done and skipped items go, the rest move to the end of Ungrouped, then
 the heading and its intro; `rm @-` is `clear @-`), `/todo clear [@group] [keep <n>]` (remove done and skipped items), `/todo renumber`,
-`/todo open`, `/todo path`, `/todo help`. `@word` names the first group whose name starts with it, else the
-first that contains it, in any case; `@-` is Ungrouped, and a bare `@` is refused. `note` leaves out a `#tag` the item has already (in its title or
+`/todo open`, `/todo path`, `/todo help`. `@word` names the group it names exactly, else the first whose name
+starts with it, else the first that contains it, in any case (so `@ui` is UI, past UI polish); `@-` is Ungrouped, and a bare `@` is refused. `note` leaves out a `#tag` the item has already (in its title or
 description, in any case), so `/todo note 3 #ux` tags todo 3 without touching its title.
+
+## From 0.13
+
+- `/todo group <name>` is gone: write `/todo add ## <name>`, or type `## <name>` in the add field.
+- `/todo edit @group` renames a group; ✎ Rename on a group's title on hover in the desktop app.
+- A refused add keeps the field's text, and a missing group's message says how to make it.
+- An exact group name wins over one it starts or is part of.
+- ⓘ beside the add field opens Help, which now starts with what the field takes; ⋯'s Help & shortcuts ends in ⓘ.
+- `/todo add` takes notes: each line after the first. The desktop's add field is two lines tall, Shift+Enter for a new line.
+- Typing in search no longer puts the text back and moves the cursor after each key.
 
 ## From 0.12
 

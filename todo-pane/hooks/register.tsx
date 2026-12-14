@@ -269,10 +269,26 @@ const LOOSE = '\u0000ungrouped'
 /** A group's name as shown: Ungrouped for the items under no heading. */
 const groupName = (group: string) => (group === LOOSE ? 'Ungrouped' : group)
 
-/** The group an `@word` names: the first whose name starts with it, else contains it. */
-function findGroup(doc: Doc, word: string): string | undefined {
+/**
+ * The group an `@word` names: the one it names exactly, in any case, else the first whose name starts with
+ * it, else the first that contains it. Exact first, so a group called `UI` is reached past `UI polish`.
+ */
+function findGroup(doc: { groups: string[] }, word: string): string | undefined {
   const w = word.toLowerCase()
-  return doc.groups.find(g => g.toLowerCase().startsWith(w)) ?? doc.groups.find(g => g.toLowerCase().includes(w))
+  return (
+    doc.groups.find(g => g.toLowerCase() === w) ??
+    doc.groups.find(g => g.toLowerCase().startsWith(w)) ??
+    doc.groups.find(g => g.toLowerCase().includes(w))
+  )
+}
+
+/**
+ * A word that names `group` through `findGroup`, for a command the pane writes: the name itself when it is one
+ * word, else the first of its words that reaches it. Undefined when none does (another group shares them all).
+ */
+function wordFor(groups: string[], group: string): string | undefined {
+  const words = group.split(/\s+/).filter(word => word !== '' && word !== '-')
+  return words.find(word => findGroup({ groups }, word) === group)
 }
 
 function format(doc: Doc): string {
@@ -393,6 +409,17 @@ async function oldLists($: EngineInterface, folder: string): Promise<string[]> {
 let added = 0
 /** Bumped when ✕ clears the search field, so it is drawn empty again. */
 let searchCleared = 0
+/**
+ * The text the search field is drawn with: the query as it was when the field was keyed or shown, held while
+ * the person types. A field is set to its `value` whenever a draw changes it, so the query itself (which each
+ * key writes) would put the text back and move the cursor after every key.
+ */
+let searchSeed: { key: number; text: string } | undefined
+/** Opened or closed, the pane's search field is drawn anew: seeded from the search, not from the last field. */
+async function forgetSearchSeed($: any, e: any, next: (e: any) => Promise<any>) {
+  searchSeed = undefined
+  return next(e)
+}
 
 let lastPath = ''
 let lastMtime = -1
@@ -812,13 +839,14 @@ const TICK: Record<TodoState, TodoState> = { ' ': 'x', '*': 'x', '/': 'x', '?': 
 
 const USAGE = [
   '/todo                     open the pane',
-  '/todo add [<id|>id|@group] <text> [^n]  add just before or after an item, or at the end of a group (@group! its top); the end of Ungrouped by default',
-  '/todo group <name>        add a group',
+  '/todo add [<id|>id|@group] <text> [^n]  add just before or after an item, or at the end of a group (@group! its top); the end of Ungrouped by default; each line after the first is a note',
+  '/todo add ## <name>       add a group, at the end of the list',
   '/todo start <id>          make it current (the current one becomes half-done); also /todo * <id>',
   '/todo half|ask|done|skip|reset <id> [<id>…]  set the state of one or more; also / ? x - o',
   '/todo mv <id> <id|>id|@group  move it just before or after another item, or to the end of a group (@group! its top)',
   '/todo mv @group <@other|>@other  move a whole group just before or after another',
   '/todo edit <id>           put the item in the prompt box to change it',
+  '/todo edit @group [<title>]  rename a group: its title into the prompt box, or the new title given',
   '/todo note <id> <text>    add a line to its description',
   '/todo rm <id>|@group      remove it; a group: its done items go, the rest move to Ungrouped (rm @- is clear @-)',
   '/todo clear [@group] [keep <n>]  remove done and skipped items (a group left empty goes too)',
@@ -845,6 +873,22 @@ async function fillEdit($: EngineInterface, id: number): Promise<string> {
   return `todo ${id} is in the prompt box: change it and send it.`
 }
 
+/**
+ * Puts a group's title in the prompt box, as `/todo edit @word <title>`, to change and send back. `word` is
+ * what named it, so the line sent names the same group.
+ */
+async function fillGroupEdit($: EngineInterface, word: string): Promise<string> {
+  const place = await locate($)
+  const doc = (await $.fs.exists(place.path)) ? parse(await $.fs.read(place.path)) : undefined
+  const found = doc ? groupFor(doc, { name: word, isLoose: false }) : `No group "${word}".`
+  if (typeof found === 'string') return found
+  if ((await $.prompt.read()).text.trim() !== '') return 'The prompt box has text in it: clear it, then edit again.'
+  const draft = `/todo edit @${word} ${found.group}`
+  const filled = await $.prompt.fill({ text: draft })
+  if (!filled.isFilled) return `Couldn’t fill the prompt box. Send this, changed:\n${draft}`
+  return `Group ${found.group} is in the prompt box: change its title and send it.`
+}
+
 /** What ⓘ Help shows and /todo help prints: each state, how items are named, the commands. */
 /**
  * What `/todo help` prints: the whole reference, in sections, each a column of commands and what they do.
@@ -867,13 +911,13 @@ const HELP_SECTIONS: readonly { title: string; rows: readonly (readonly [string,
   {
     title: 'ADD AND MOVE',
     rows: [
-      ['/todo add <text>', 'add at the end of Ungrouped'],
+      ['/todo add <text>', 'end of Ungrouped; later lines are notes'],
       ['/todo add @group <text>', 'at the end of a group'],
       ['/todo add @group! <text>', 'at the top of a group'],
       ['/todo add <4 <text>', 'just before todo 4, in its group'],
       ['/todo add >4 <text>', 'just after todo 4'],
       ['/todo add <text> ^20', 'with a free id of your own, up to the next'],
-      ['/todo group <name>', 'add a group'],
+      ['/todo add ## <name>', 'add a group, at the end of the list'],
       ['/todo mv 12 <4', 'just before todo 4, into its group'],
       ['/todo mv 12 >4', 'just after todo 4'],
       ['/todo mv 12 @group', 'to the end of a group'],
@@ -887,6 +931,7 @@ const HELP_SECTIONS: readonly { title: string; rows: readonly (readonly [string,
     title: 'CHANGE AND REMOVE',
     rows: [
       ['/todo edit 12', 'into the prompt box, to change and send'],
+      ['/todo edit @group', 'rename a group, in the prompt box'],
       ['/todo note 12 <text>', 'add a line to its notes'],
       ['/todo rm 12', 'remove it'],
       ['/todo rm @group', 'remove it; its open items move to Ungrouped'],
@@ -957,6 +1002,18 @@ const HELP_STATES: readonly (readonly [TodoState, string][])[] = [
   [['?', 'question'], ['x', 'done'], ['-', 'skipped']],
 ]
 
+/** What the add field takes, in Help's first section (ⓘ beside the field opens it): what to type, then where it goes. */
+const HELP_ADD: readonly (readonly [string, string])[] = [
+  ['New task #tag', 'at the end of Ungrouped'],
+  ['@group New task', 'at the end of a group'],
+  ['@group! New task', 'at the top of a group'],
+  ['<12 or >12 New task', 'just before or after todo 12'],
+  ['New task ^7', 'with id 7, if it is free'],
+  ['## Group name', 'a new group, at the end'],
+]
+/** The desktop's field holds several lines: the first is the task, each later one a note. */
+const HELP_ADD_LINES = ['Shift+Enter', 'a new line: each after the first is a note'] as const
+
 /** How a toast or a reply names an item: by its id, its title quoted. */
 const named = (item: TodoItem) => `todo ${item.id ?? '·'} “${item.text}”`
 
@@ -974,18 +1031,21 @@ const groupIn = (word: string | undefined) => {
 }
 /** A bare `@` names no group: refused, as matching every name it would pick the first group. */
 const NO_NAME = 'Name a group after @, or write @- for Ungrouped.'
-/** The group a `@word` names in this list: undefined for `@-`, or what to say when there is none. */
-const groupFor = (doc: Doc, target: { name: string; isLoose: boolean }): { group: string | undefined } | string =>
+/**
+ * The group a `@word` names in this list: undefined for `@-`, or what to say when there is none. Where an item
+ * was to go (`add`, `mv`), `isPlace`: the answer says how to make the group too.
+ */
+const groupFor = (doc: Doc, target: { name: string; isLoose: boolean }, isPlace = false): { group: string | undefined } | string =>
   target.isLoose ? { group: undefined } : findGroup(doc, target.name) !== undefined
     ? { group: findGroup(doc, target.name) }
-    : `No group "${target.name}". Groups: ${doc.groups.join(', ') || 'none'}; @- is Ungrouped.`
+    : `No group "${target.name}". Groups: ${doc.groups.join(', ') || 'none'}; @- is Ungrouped.${isPlace ? ` To make it, add ## ${target.name}.` : ''}`
 
 async function runCommand($: EngineInterface, args: string): Promise<string> {
   const [said0 = '', ...rest] = args.trim().split(/\s+/).filter(Boolean)
   // `mv!` puts it on top, as `@group!` does; `add!` is gone, and said so. A bare `@` names nothing.
   const isTop = /^(add|mv)!$/.test(said0)
   const verb = isTop ? said0.slice(0, -1) : said0
-  const atWords = verb === 'clear' ? rest.filter(word => word.startsWith('@')) : verb === 'mv' ? [rest[0], rest[1]] : verb === 'add' || verb === 'rm' ? [rest[0]] : []
+  const atWords = verb === 'clear' ? rest.filter(word => word.startsWith('@')) : verb === 'mv' ? [rest[0], rest[1]] : verb === 'add' || verb === 'rm' || verb === 'edit' ? [rest[0]] : []
   if (atWords.some(word => word !== undefined && groupIn(word)?.name === '')) return NO_NAME
   const text = args.trim().slice(said0.length).trim()
   // An id names the item with that id, wherever it is in the file now; never a place.
@@ -1006,24 +1066,44 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
       await refresh($, true)
       return 'TODO pane opened.'
     case 'add': {
+      // `## Name` adds a group, as the file spells one: at the end of the list, its title one line.
+      // The space after ## may be left out; ### and deeper are a task's text.
+      const heading = /^##(?!#)[ \t]*(.*)$/s.exec(text)
+      if (heading && !isTop) {
+        const name = heading[1]!.trim()
+        if (/[\r\n]/.test(name)) return 'A group title is one line.'
+        if (!name) return 'Name the group after ##: /todo add ## Release 1.0'
+        if (name === '-') return '@- is Ungrouped already: choose another title.'
+        const said = await change($, doc => {
+          const same = doc.groups.find(g => g.toLowerCase() === name.toLowerCase())
+          if (same) return `There is a group "${same}" already.`
+          doc.groups.push(name)
+          doc.intros[name] = []
+        })
+        return said || `Added group: ${name}`
+      }
       if (isTop) return 'add! is gone: write /todo add @group! <text> for the top of a group, or <4 or >4 for just before or after todo 4.'
       // Where it goes, as `mv` says it: `<4` just before todo 4, `>4` just after it, `@group[!]` a group's end or top.
       const target = groupIn(rest[0])
       const by = /^([<>])\^?(\d+)$/.exec(rest[0] ?? '')
       if (/^[<>]\^?\d+!$/.test(rest[0] ?? '')) return `! is for a group's top only: write ${rest[0]!.slice(0, -1)} without it.`
-      let body = target || by ? text.slice(rest[0]!.length).trim() : text
-      const asked = ID.exec(body)
-      if (asked) body = body.slice(0, asked.index)
+      // The first line is the title (where it goes and its ^n on it too); every later one a note, as `edit` takes them.
+      const [first = '', ...after] = (target || by ? text.slice(rest[0]!.length).trim() : text).split(/\r?\n/)
+      const asked = ID.exec(first)
+      const body = (asked ? first.slice(0, asked.index) : first).trim()
       if (!body) return 'Usage: /todo add [<id|>id|@group[!]|@-] <text> [^n]'
+      while (after.length > 0 && after[after.length - 1]!.trim() === '') after.pop()
+      // Indented, so a nested list or a code fence keeps its shape, and no line reads as an item or a heading.
+      const notes = after.map(line => (line.trim() === '' ? '' : `  ${line.replace(/\s+$/, '')}`))
       let into: string | undefined
       let where = ''
       let hasGroups = false
-      const item: TodoItem = { state: ' ', text: body, notes: [] }
+      const item: TodoItem = { state: ' ', text: body, notes }
       const said = await change($, doc => {
         const at = by ? doc.items.findIndex(other => other.id === Number(by[2])) : -1
         if (by && at < 0) return `No todo ${by[2]}.`
         // With no place named, the end of Ungrouped: capture first, file it in a group later.
-        const found = target ? groupFor(doc, target) : { group: undefined }
+        const found = target ? groupFor(doc, target, true) : { group: undefined }
         if (typeof found === 'string') return found
         into = by ? doc.items[at]!.group : found.group
         hasGroups = doc.groups.length > 0
@@ -1043,17 +1123,11 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
         }
         target?.isTop ? doc.items.unshift(item) : doc.items.push(item)
       })
-      return said || `Added${where || (into ? ` to ${into}` : hasGroups ? ' to Ungrouped' : '')}: ${named(item)}`
+      const noted = notes.length > 0 ? `, ${notes.filter(Boolean).length} ${notes.filter(Boolean).length === 1 ? 'note' : 'notes'}` : ''
+      return said || `Added${where || (into ? ` to ${into}` : hasGroups ? ' to Ungrouped' : '')}: ${named(item)}${noted}`
     }
-    case 'group': {
-      if (!text) return 'Usage: /todo group <name>'
-      const said = await change($, doc => {
-        if (doc.groups.includes(text)) return `There is a group "${text}" already.`
-        doc.groups.push(text)
-        doc.intros[text] = []
-      })
-      return said || `Added group: ${text}`
-    }
+    case 'group':
+      return 'group is gone: write /todo add ## <name>, or type ## <name> in the pane’s field.'
     case 'start':
     case 'half':
     case 'ask':
@@ -1130,7 +1204,7 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
           return
         }
         // To a group's end, or its top: `@group!`, or `mv!`, in its own group when none is named. `@-` is Ungrouped.
-        const found = target ? groupFor(doc, target) : { group: item!.group }
+        const found = target ? groupFor(doc, target, true) : { group: item!.group }
         if (typeof found === 'string') return found
         const group = found.group
         item!.group = group
@@ -1141,6 +1215,46 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
       return said || `Moved ${named(moved!)} ${where}.`
     }
     case 'edit': {
+      // A group: its title, one line. Only its `## ` lines change; its items, intro, place and fold stay.
+      const group = groupIn(rest[0])
+      if (group) {
+        if (group.isLoose) return 'Ungrouped has no title to change.'
+        if (group.isTop) return `Write @${group.name} without the !.`
+        const body = text.slice(rest[0]!.length).replace(/^[ \t]+/, '').replace(/\s+$/, '')
+        if (body === '') return fillGroupEdit($, group.name)
+        if (/[\r\n]/.test(body)) return 'A group title is one line.'
+        const title = body.replace(/^##(?!#)[ \t]*/, '').trim()
+        if (!title || title === '-') return 'A group needs a title: write it after @group.'
+        let from = ''
+        const said = await changeLines($, (doc, lines) => {
+          const found = groupFor(doc, group)
+          if (typeof found === 'string') return found
+          from = found.group!
+          if (title === from) return `Group ${from}: nothing changed.`
+          const other = doc.groups.find(g => g !== from && g.toLowerCase() === title.toLowerCase())
+          if (other) return `There is a group "${other}" already.`
+          let changed = 0
+          for (const [n, line] of lines.entries()) {
+            const cr = line.endsWith('\r') ? '\r' : ''
+            if (GROUP.exec(line.replace(/\r$/, ''))?.[1] !== from) continue
+            lines[n] = `## ${title}${cr}`
+            changed += 1
+          }
+          if (changed === 0) throw new Error(`heading “${from}” not found`)
+        })
+        if (said) return said
+        // A folded group stays folded under its new title.
+        const place = await locate($)
+        try {
+          if (strings(await $.store.get(collapsedKey(place.path))).includes(from)) {
+            await setCollapsed($, place.path, from, false)
+            await setCollapsed($, place.path, title, true)
+          }
+        } catch {
+          // Unfolded is a safe default.
+        }
+        return `Renamed group ${from} to ${title}.`
+      }
       const usage = 'Usage: /todo edit <id>, then change the item in the prompt box and send it'
       const id = idIn(rest[0])
       if (id === undefined) return usage
@@ -1585,6 +1699,8 @@ export const register: Register = (on, options) => {
     return {}
   })
 
+  on('ui.open', { id: PANE }, forgetSearchSeed)
+  on('ui.close', { id: PANE }, forgetSearchSeed)
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     // Focus is a prop, so taking it redraws: one look at the file then, for an edit made elsewhere.
     // After this draw, not during it: a draw may read state but not write it.
@@ -1687,6 +1803,9 @@ export const register: Register = (on, options) => {
     const isFiltering = query.trim() !== '' || tags.length > 0
     // The field shows when ⌕ Search opened it, or while a search or filter is on.
     const showsSearch = (await read($, isSearchOpen)) || query !== '' || tags.length > 0
+    // Seeded afresh when the field is new or shown again: cleared (a new key), or opened after being hidden.
+    if (!showsSearch) searchSeed = undefined
+    else if (searchSeed?.key !== searchCleared) searchSeed = { key: searchCleared, text: query }
     /** Closing the field ends the search and the filter with it: nothing filters out of sight. */
     const closeSearch = async () => {
       searchCleared += 1
@@ -1752,6 +1871,13 @@ export const register: Register = (on, options) => {
     }
     const ask = (scope: ClearScope) => async () => {
       await update($, clearing, () => scope)
+    }
+    /** ✎ Rename on a group's title: its title into the prompt box, named by a word that reaches it, as /todo edit @group does. */
+    const renameGroup = (group: string) => async () => {
+      const word = wordFor(current.groups, group)
+      if (word === undefined) return say(`Rename it with /todo edit @word <title>, @word a part of “${group}” no other group's title has.`)
+      const said = await runCommand($, `edit @${word}`)
+      if (!said.endsWith('change its title and send it.')) await say(said)
     }
     /** Clears, keeping the file as it was for Undo while the list stays as the clear left it. */
     const clear = (scope: ClearScope, keep: number) => async () => {
@@ -1824,6 +1950,11 @@ export const register: Register = (on, options) => {
       await act()
     }
     const showsHelp = await read($, isHelpOpen)
+    /** Help & shortcuts in ⋯, and ⓘ beside the add field: opens or closes the one Help panel. Opening ends reordering. */
+    const toggleHelp = async () => {
+      if (!showsHelp) await stopSorting()
+      await update($, isHelpOpen, was => !was)
+    }
     const clearedCount = await read($, cleared)
     /**
      * A tag as a button. The terminal colours it blue (`ide`): there blue means a tag and nothing else. A
@@ -2105,10 +2236,8 @@ export const register: Register = (on, options) => {
               )}
             </Box>
             {menuRow('todo-open', 'Open file', async () => void (await runCommand($, 'open')), '↗')}
-            {menuRow('todo-help', 'Help & shortcuts', async () => {
-              if (!showsHelp) await stopSorting()
-              await update($, isHelpOpen, was => !was)
-            }, showsHelp ? '✓' : undefined, showsHelp ? 'success' : undefined)}
+            {/* ⓘ as beside the add field, in the column of Open file's ↗; ✓ while Help shows. */}
+            {menuRow('todo-help', 'Help & shortcuts', toggleHelp, showsHelp ? '✓' : 'ⓘ', showsHelp ? 'success' : undefined)}
           </Box>
         )}
 
@@ -2129,6 +2258,19 @@ export const register: Register = (on, options) => {
                 {/* In the terminal the space before is part of the button, two cells to press. */}
                 {isTerminal ? ' ✕' : '✕'}
               </Button>
+            </Box>
+            <Box key="todo-help-add" flexDirection="column">
+              <Text size="caption" dimColor>Add a task: type in the field</Text>
+              {(isTerminal ? HELP_ADD : [...HELP_ADD, HELP_ADD_LINES]).map(([typed, what]) => (
+                <Box key={`todo-help-add-${typed}`} flexDirection="row">
+                  <Box width={20} flexShrink={0}>
+                    <Text size="caption" tabular>{typed}</Text>
+                  </Box>
+                  <Box flexShrink={1} minWidth={0}>
+                    <Text size="caption" dimColor wrap="wrap">{what}</Text>
+                  </Box>
+                </Box>
+              ))}
             </Box>
             <Box key="todo-help-states" flexDirection="column">
               <Text size="caption" dimColor>States</Text>
@@ -2151,7 +2293,7 @@ export const register: Register = (on, options) => {
                 'Click a checkbox to tick or reset it.',
                 canHover ? 'Hover a task: ▶ starts it, ⋯ sets any state or edits it.' : '⋯ on a task sets any state, or edits it.',
                 isTerminal ? '▷ opens a note · #tag filters · / search' : '▷ opens a note. A #tag filters the list by it.',
-                'Add to a group: start with @group.',
+                ...(canHover ? ['Hover a group’s title to rename it.'] : []),
               ].map((line, n) => (
                 <Text key={`todo-help-pane-${n}`} size="caption" wrap="wrap">
                   {line}
@@ -2210,7 +2352,7 @@ export const register: Register = (on, options) => {
                   key={`todo-search-${searchCleared}`}
                   placeholder="Search tasks and notes"
                   submitLabel="Search"
-                  value={query}
+                  value={searchSeed?.text ?? query}
                   onInput={async (value: string) => void (await update($, search, () => value))}
                   onSubmit={async (value: string) => void (await update($, search, () => value))}
                 />
@@ -2249,27 +2391,53 @@ export const register: Register = (on, options) => {
 
         {/* Add: at the top, where a new task is thought of. Gone while reordering. */}
         {current.path && !sorting && (
-          // The desktop draws its field at a fixed width, whatever the box around it: the placeholder is short to fit.
+          // The desktop draws a one-line field at a fixed width whatever holds it; its two-line field fills a growing
+          // column (below). The placeholder is short either way, for the terminal's.
           // In the terminal a line of space after the search block, whose tags otherwise run into the field.
           <Box key="todo-add-row" flexDirection="column" width="100%" marginTop={isTerminal && showsSearch ? 1 : 0}>
-            {/* A new key after each add empties the field. */}
-            <Input
-              key={`todo-add-${added}`}
-              // The terminal draws an empty field as dim text alone, like a note; the label marks it as a field.
-              label={isTerminal ? 'Add Task' : undefined}
-              placeholder="@group New task #tag"
-              submitLabel="Add Task"
-              onSubmit={async (value: string) => {
-                const text = value.trim()
-                if (!text) return
-                added += 1
-                const said = await runCommand($, `add ${text}`)
-                if (!said.startsWith('Added')) return void $.ui.toast(said)
-                // The new item shows: a search or filter it wouldn't pass is cleared.
-                const body = /^(@|[<>]\^?\d)/.test(text) ? text.slice(text.split(/\s+/)[0].length).trim() : text
-                if (isFiltering && !matches({ state: ' ', text: body, notes: [] }, query, tags)) await closeSearch()
-              }}
-            />
+            {/* The field, then ⓘ: Help, whose first section is what the field takes. Selected while Help shows, as ⌕ is. */}
+            {/* At the top, by Add Task, which the desktop draws at the top of its two-line field. */}
+            <Box key="todo-add-line" flexDirection="row" alignItems="flex-start" gap="sm" width="100%">
+              {/* A column: in a row Box the desktop draws a two-line field at its narrow fixed width; in a growing
+                  column it fills the row up to ⓘ. (A one-line field stays narrow whatever holds it.) */}
+              <Box key="todo-add-field" flexGrow={1} flexShrink={1} minWidth={0} flexDirection="column">
+                {/* A new key after each add empties the field. */}
+                <Input
+                  key={`todo-add-${added}`}
+                  // The terminal draws an empty field as dim text alone, like a note; the label marks it as a field.
+                  label={isTerminal ? 'Add Task' : undefined}
+                  placeholder="@group New task #tag"
+                  // The desktop's is two lines tall: a long title wraps rather than scrolls, and Shift+Enter starts a note.
+                  rows={isTerminal ? undefined : 2}
+                  submitLabel="Add Task"
+                  onSubmit={async (value: string) => {
+                    const text = value.trim()
+                    if (!text) return
+                    const said = await runCommand($, `add ${text}`)
+                    // Refused (no such group, a typo), the field keeps what was typed: fix it, or add the group, and send again.
+                    if (!said.startsWith('Added')) return void $.ui.toast(said)
+                    // Added: a new key empties the field.
+                    added += 1
+                    if (said.startsWith('Added group')) return
+                    // The new item shows: a search or filter it wouldn't pass is cleared.
+                    const body = /^(@|[<>]\^?\d)/.test(text) ? text.slice(text.split(/\s+/)[0].length).trim() : text
+                    if (isFiltering && !matches({ state: ' ', text: body, notes: [] }, query, tags)) await closeSearch()
+                  }}
+                />
+              </Box>
+              {/* On the desktop a bordered button as Add Task is, the same height in both looks: the default at rest,
+                  primary while Help shows. Add Task sits a little below the field's top; 0.4 of a cell above puts ⓘ
+                  level with it (measured: 0.25 is 2 px high, 0.5 1 px low). The terminal's is its header toggle. */}
+              <Box key="todo-add-help-box" flexShrink={0} marginTop={isTerminal ? 0 : 0.4}>
+                {isTerminal ? (
+                  headerToggle('todo-add-help', 'ⓘ', 'What the field takes', showsHelp, toggleHelp)
+                ) : (
+                  <Button key="todo-add-help" label="What the field takes" variant={showsHelp ? 'primary' : undefined} onPress={toggleHelp}>
+                    ⓘ
+                  </Button>
+                )}
+              </Box>
+            </Box>
           </Box>
         )}
 
@@ -2456,6 +2624,14 @@ export const register: Register = (on, options) => {
                       </Box>
                     </Box>
                     <Box flexDirection="row" gap="sm" flexShrink={0} alignItems="center">
+                      {/* On hover, as Clear done: ✎ Rename puts the title in the prompt box. Ungrouped has no title to change. */}
+                      {canHover && !sorting && section.group !== LOOSE && (
+                        <Box flexShrink={0} display="none" hover={{ display: 'flex' }}>
+                          <Button key={`todo-rename-group-${section.title}`} label="Rename group" plain dimColor onPress={renameGroup(section.group!)}>
+                            <Text size="caption">✎ Rename</Text>
+                          </Button>
+                        </Box>
+                      )}
                       {canHover && !sorting && !isFiltering && doneIn(section.group) > 0 && (
                         <Box flexShrink={0} display="none" hover={{ display: 'flex' }}>
                           <Button key={section.group === LOOSE ? 'todo-clear-ungrouped' : `todo-clear-group-${section.title}`} plain dimColor onPress={ask({ group: section.group })}>

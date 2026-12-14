@@ -250,7 +250,7 @@ test('groups: headings round-trip, add and mv find a group by a word', async ($,
 
   await $.command.run({ command: 'todo', args: 'add @parser Parser two' })
   await $.command.run({ command: 'todo', args: 'add Docs two' })
-  await $.command.run({ command: 'todo', args: 'group Later' })
+  await $.command.run({ command: 'todo', args: 'add ## Later' })
   await $.command.run({ command: 'todo', args: 'mv 1 @later' })
   await $.command.run({ command: 'todo', args: 'mv 5 >2' })
 
@@ -1733,7 +1733,8 @@ test('Ungrouped: new items land at its end; @- moves to it, @-! to its top; a ba
   for (const args of ['add @ home', 'mv 1 @', 'mv 1 @!', 'clear @']) {
     expect((await $.command.run({ command: 'todo', args })).text).toBe('Name a group after @, or write @- for Ungrouped.')
   }
-  expect((await $.command.run({ command: 'todo', args: 'mv 1 @zz' })).text).toBe('No group "zz". Groups: A; @- is Ungrouped.')
+  // Where an item was to go, the answer says how to make the group.
+  expect((await $.command.run({ command: 'todo', args: 'mv 1 @zz' })).text).toBe('No group "zz". Groups: A; @- is Ungrouped. To make it, add ## zz.')
   expect(files.get(PATH)).toBe(before)
 })
 
@@ -1872,6 +1873,10 @@ for (const surface of ['terminal', 'desktop'] as const) {
       surface === 'desktop' ? 'NOTE: Click a checkbox to tick/reset it. Hover a task for ▶ (Start) or ⋯ (More).' : 'NOTE: Click a checkbox to tick/reset it. ⋯ (More) on a task for its actions; / to search.',
     )
     expect(await ui.find({ key: 'todo-help-block' })).toBeFalsy()
+    // In ⋯ its row ends in ⓘ, as the field's button; ✓ while Help shows.
+    await ui.press({ key: 'todo-menu' })
+    expect(JSON.stringify(await ui.find({ key: 'todo-help-row' }))).toContain('ⓘ')
+    await ui.press({ key: 'todo-menu' })
     await choose(ui, 'todo-help')
     // Short, in three groups: the states, what to do in the pane, the common commands; the menu's border.
     const help = (await ui.find({ key: 'todo-help-block' })) as any
@@ -1895,7 +1900,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(lines).toContain('  A question needs a review, or has a question or a doubt.')
     // One column for what each does. No line is broken by hand, and none passes 72, so none wraps beside the pane.
     const rows = lines.filter(line => /^  (\/todo|\S  \[)/.test(line))
-    expect(rows.length).toBe(31)
+    expect(rows.length).toBe(32)
     expect(rows.every(line => line[28] === ' ' && line[29] !== ' ')).toBe(true)
     expect(lines.filter(line => /^ {3,}/.test(line))).toEqual([])
     expect(Math.max(...lines.map(line => line.length))).toBeLessThanOrEqual(72)
@@ -1912,3 +1917,196 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.unmount()
   })
 }
+
+// Groups: `## Name` adds one (the file's own spelling); `/todo group` is gone; an exact name wins.
+test('/todo add ## Name adds a group at the end, its title one line; /todo group is gone', async ($, on) => {
+  const files = new Map([[PATH, '- [ ] One\n\n## UI polish\n- [ ] Two\n']])
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  expect((await $.command.run({ command: 'todo', args: 'add ## Release 1.0' })).text).toBe('Added group: Release 1.0')
+  // The space after ## may be left out; the file always has it.
+  expect((await $.command.run({ command: 'todo', args: 'add ##UI' })).text).toBe('Added group: UI')
+  expect(plain(files.get(PATH))).toBe('- [ ] One\n\n## UI polish\n- [ ] Two\n\n## Release 1.0\n\n## UI\n')
+  // Taken, in any case; empty; Ungrouped's own name; more than one line.
+  expect((await $.command.run({ command: 'todo', args: 'add ## release 1.0' })).text).toBe('There is a group "Release 1.0" already.')
+  expect((await $.command.run({ command: 'todo', args: 'add ##' })).text).toBe('Name the group after ##: /todo add ## Release 1.0')
+  expect((await $.command.run({ command: 'todo', args: 'add ## -' })).text).toBe('@- is Ungrouped already: choose another title.')
+  expect((await $.command.run({ command: 'todo', args: 'add ## Two\nlines' })).text).toBe('A group title is one line.')
+  // ### is a task's text, not a group.
+  expect((await $.command.run({ command: 'todo', args: 'add ### not a group' })).text).toMatch(/^Added to Ungrouped: todo \d+ “### not a group”/)
+  // An exact name wins: @ui is the group UI, not UI polish, which comes first.
+  await $.command.run({ command: 'todo', args: 'add @ui Three' })
+  expect(plain(files.get(PATH))).toContain('## UI\n- [ ] Three\n')
+  // A missing group says how to make it.
+  expect((await $.command.run({ command: 'todo', args: 'add @relase Four' })).text).toBe(
+    'No group "relase". Groups: UI polish, Release 1.0, UI; @- is Ungrouped. To make it, add ## relase.',
+  )
+  expect((await $.command.run({ command: 'todo', args: 'group Later' })).text).toBe(
+    'group is gone: write /todo add ## <name>, or type ## <name> in the pane’s field.',
+  )
+})
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface}: the field adds a group with ## Name; a refused add keeps what was typed`, async ($, on) => {
+    const files = new Map([[PATH, '- [ ] One\n']])
+    fakeHost(on, files)
+    await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    // No such group: the field keeps its key, so what was typed stays to fix or send again.
+    await ui.input({ key: 'todo-add-0', text: '@later Ship it' })
+    expect(await ui.find({ key: 'todo-add-0' })).toBeTruthy()
+    expect(plain(files.get(PATH))).toBe('- [ ] One\n')
+    await ui.input({ key: 'todo-add-0', text: '## Later' })
+    expect(plain(files.get(PATH))).toBe('- [ ] One\n\n## Later\n')
+    // Added: a new key empties the field.
+    expect(await ui.find({ key: 'todo-add-1' })).toBeTruthy()
+    await ui.input({ key: 'todo-add-1', text: '@later Ship it' })
+    expect(plain(files.get(PATH))).toBe('- [ ] One\n\n## Later\n- [ ] Ship it\n')
+    expect(await ui.find({ key: 'todo-add-2' })).toBeTruthy()
+    await ui.unmount()
+  })
+
+  test(`${surface}: ⓘ beside the field opens Help at what the field takes, and closes it`, async ($, on) => {
+    fakeHost(on, new Map([[PATH, '- [ ] One\n']]))
+    await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ key: 'todo-help-block' })).toBeFalsy()
+    await ui.press({ key: 'todo-add-help' })
+    expect(await ui.find({ key: 'todo-help-block' })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /^Add a task: type in the field$/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /^## Group name$/ })).toBeTruthy()
+    // Selected while Help shows, as ⌕ is while search does.
+    expect(((await ui.find({ key: 'todo-add-help' })) as any)?.props.variant).toBe('primary')
+    await ui.press({ key: 'todo-add-help' })
+    expect(await ui.find({ key: 'todo-help-block' })).toBeFalsy()
+    await ui.unmount()
+  })
+}
+
+test('/todo edit @group puts its title in the prompt box; sent back, only its heading lines change', async ($, on) => {
+  const files = new Map([[PATH, '- [ ] Loose\n\n## Release 1.0\n\nWhy this group.\n\n- [ ] One\n\n## Docs\n- [ ] Two\n\n## Release 1.0\n- [ ] Three\n']])
+  fakeHost(on, files)
+  const box = promptBox(on)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  expect((await $.command.run({ command: 'todo', args: 'edit @rel' })).text).toBe('Group Release 1.0 is in the prompt box: change its title and send it.')
+  expect(box.fills).toEqual(['/todo edit @rel Release 1.0'])
+  expect((await $.command.run({ command: 'todo', args: 'edit @rel Release 1.0' })).text).toBe('Group Release 1.0: nothing changed.')
+  const before = files.get(PATH)!
+  expect((await $.command.run({ command: 'todo', args: 'edit @rel Release 2.0 Plan' })).text).toBe('Renamed group Release 1.0 to Release 2.0 Plan.')
+  // Both of its headings, and nothing else: the intro, the items, their ids.
+  expect(files.get(PATH)).toBe(before.split('## Release 1.0').join('## Release 2.0 Plan'))
+  // One line; a title another group has; Ungrouped; a bare @; no such group.
+  expect((await $.command.run({ command: 'todo', args: 'edit @docs Docs\nmore' })).text).toBe('A group title is one line.')
+  expect((await $.command.run({ command: 'todo', args: 'edit @docs release 2.0 plan' })).text).toBe('There is a group "Release 2.0 Plan" already.')
+  expect((await $.command.run({ command: 'todo', args: 'edit @- Loose ones' })).text).toBe('Ungrouped has no title to change.')
+  expect((await $.command.run({ command: 'todo', args: 'edit @ x' })).text).toBe('Name a group after @, or write @- for Ungrouped.')
+  expect((await $.command.run({ command: 'todo', args: 'edit @zz New' })).text).toBe('No group "zz". Groups: Release 2.0 Plan, Docs; @- is Ungrouped.')
+})
+
+test('a folded group stays folded under its new title', async ($, on) => {
+  const files = new Map([[PATH, '## Alpha\n- [ ] One\n']])
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'todo-fold-0' })
+  expect(await ui.find({ type: 'Text', text: /One/ })).toBeFalsy()
+  await $.command.run({ command: 'todo', args: 'edit @alpha Beta' })
+  expect(await ui.find({ type: 'Text', text: /^Beta$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /One/ })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('desktop: ✎ Rename on a group title puts it in the prompt box, by a word only it has', async ($, on) => {
+  const files = new Map([[PATH, '## Release 1.0\n- [ ] One\n\n## Release notes\n- [ ] Two\n']])
+  fakeHost(on, files)
+  const box = promptBox(on)
+  await $.session.start({ cwd: '/src/app', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'todo-rename-group-Release notes' })
+  // "Release" would reach Release 1.0 first; "notes" reaches this one alone.
+  expect(box.fills).toEqual(['/todo edit @notes Release notes'])
+  await ui.unmount()
+})
+
+test('terminal: no ✎ Rename on group titles (no hover there); /todo edit @group does it', async ($, on) => {
+  fakeHost(on, new Map([[PATH, '## Alpha\n- [ ] One\n']]))
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ key: 'todo-rename-group-Alpha' })).toBeFalsy()
+  await ui.unmount()
+})
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface}: typing in search keeps the field's value as drawn, so the text and cursor stay where the person put them`, async ($, on) => {
+    fakeHost(on, new Map([[PATH, '- [ ] Fix login\n- [ ] Write docs\n']]))
+    await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await ui.press({ key: 'todo-search-open' })
+    const value = async (key: string) => ((await ui.find({ key })) as any)?.props.value
+    expect(await value('todo-search-0')).toBe('')
+    // Each key narrows the list, but the field is drawn with the same value: a changed one would be set into it.
+    for (const text of ['w', 'wr', 'wri']) {
+      await ui.input({ key: 'todo-search-0', text, kind: 'change' })
+      expect(await value('todo-search-0')).toBe('')
+    }
+    expect(await ui.find({ type: 'Text', text: /Fix login/ })).toBeFalsy()
+    expect(await ui.find({ type: 'Text', text: /Write docs/ })).toBeTruthy()
+    // Cleared, the field is new and empty.
+    await ui.press({ key: 'todo-search-clear-all' })
+    expect(await value('todo-search-1')).toBe('')
+    await ui.input({ key: 'todo-search-1', text: 'fix', kind: 'change' })
+    expect(await value('todo-search-1')).toBe('')
+    await ui.unmount()
+    // Opened again (/todo) with a search on, the field shows the search.
+    await $.command.run({ command: 'todo', args: '' })
+    const again = await $.ui.mount({ ...PANE, surface })
+    expect(((await again.find({ key: 'todo-search-1' })) as any)?.props.value).toBe('fix')
+    await again.unmount()
+  })
+}
+
+test('/todo add: each line after the first is a note; where it goes and its ^n stay on the first', async ($, on) => {
+  const files = new Map([[PATH, '- [ ] One\n\n## Later\n- [ ] Two\n']])
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  expect((await $.command.run({ command: 'todo', args: 'add @later Ship it #release ^3\nwhy it matters\n  - a nested point\n\nafter a gap\n\n' })).text).toBe(
+    'Added to Later: todo 3 “Ship it #release”, 3 notes',
+  )
+  expect(files.get(PATH)).toContain('## Later\n- [ ] Two ^2\n- [ ] Ship it #release ^3\n  why it matters\n    - a nested point\n\n  after a gap\n')
+  // One line, as before: no notes said.
+  expect((await $.command.run({ command: 'todo', args: 'add Plain' })).text).toBe('Added to Ungrouped: todo 4 “Plain”')
+  // No title on the first line: refused.
+  expect((await $.command.run({ command: 'todo', args: 'add @later\n' })).text).toMatch(/^Usage: \/todo add/)
+})
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface}: the add field is ${surface === 'desktop' ? 'two lines tall, Help saying Shift+Enter starts a note' : 'one line'}`, async ($, on) => {
+    const files = new Map([[PATH, '- [ ] One\n']])
+    fakeHost(on, files)
+    await $.session.start({ cwd: '/src/app', surface, isInteractive: true })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(((await ui.find({ key: 'todo-add-0' })) as any)?.props.rows).toBe(surface === 'desktop' ? 2 : undefined)
+    await ui.press({ key: 'todo-add-help' })
+    expect(Boolean(await ui.find({ type: 'Text', text: /^Shift\+Enter$/ }))).toBe(surface === 'desktop')
+    await ui.input({ key: 'todo-add-0', text: 'Two\nwith a note' })
+    expect(plain(files.get(PATH))).toBe('- [ ] One\n- [ ] Two\n  with a note\n')
+    await ui.unmount()
+  })
+}
+
+test('desktop: ⓘ is a bordered button level with Add Task, at the top of the add row', async ($, on) => {
+  fakeHost(on, new Map([[PATH, '- [ ] One\n']]))
+  await $.session.start({ cwd: '/src/app', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(((await ui.find({ key: 'todo-add-line' })) as any)?.props.alignItems).toBe('flex-start')
+  // A bordered button, as Add Task is, 0.4 of a cell down to sit level with it; the same while selected.
+  expect(((await ui.find({ key: 'todo-add-help-box' })) as any)?.props.marginTop).toBe(0.4)
+  expect(((await ui.find({ key: 'todo-add-help' })) as any)?.props.plain).toBeUndefined()
+  // The field's box is a growing column: only so does the desktop draw the two-line field wider than its fixed width.
+  const box = (await ui.find({ key: 'todo-add-field' })) as any
+  expect([box?.props.flexDirection, box?.props.flexGrow]).toEqual(['column', 1])
+  await ui.press({ key: 'todo-add-help' })
+  expect(((await ui.find({ key: 'todo-add-help-box' })) as any)?.props.marginTop).toBe(0.4)
+  expect(((await ui.find({ key: 'todo-add-help' })) as any)?.props.variant).toBe('primary')
+  await ui.unmount()
+})
