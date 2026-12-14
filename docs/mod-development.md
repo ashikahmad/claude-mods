@@ -1,10 +1,10 @@
 # Mod development: findings and workarounds
 
-These notes come from building todo-pane 0.12 and 0.13 in this repository. They cover what the mod engine does that its
+These notes come from building todo-pane 0.12 to 0.14 in this repository. They cover what the mod engine does that its
 types don't say, what works around it, and how to check a change on screen before it ships. Read this before you start
 a new mod or a large change to one.
 
-Engine behaviour changes between Claude Code builds. Each finding below was true on Claude Code 2.1.335–2.1.345 in December 2026. If one
+Engine behaviour changes between Claude Code builds. Each finding below was true on Claude Code 2.1.335–2.1.346 in December 2026. If one
 seems wrong, check it again on your build and update this page.
 
 ## Working on a branch
@@ -43,6 +43,22 @@ claude plugin enable todo-pane@claude-mods
 
 Then delete the worktree's `marketplace.json` and its exclude line.
 
+For a change to the hooks module alone there is a quicker way: copy the file over the installed copy, whose folder
+`~/.claude/plugins/installed_plugins.json` names (`installPath`), and run `/reload-plugins`. Leave the version as it
+is; the next `claude plugin update` replaces the copy with the released one.
+
+### A layout lab
+
+When a layout question has several possible answers, try them all at once instead of one per reload. Write a throwaway
+mod in the session's own mods folder (the plugin-authoring skill names it) that opens a pane and draws every candidate,
+each under a label. Once the person turns on the mods Claude writes, it reloads by itself at the end of each turn, where
+an installed plugin waits for `/reload-plugins`. One screenshot then compares every candidate: measure them, apply the
+winner to the real mod, and move the lab to the Trash.
+
+- Put a value the engine might refuse, such as a fractional spacing, in a pane of its own. A refused tree is not drawn,
+  and it would hide the candidates that work.
+- Draw each candidate in every state it has, for example a toggle both off and on.
+
 ### Tests and validation
 
 - Run them from the repository root: `claude plugin test <mod>` and `claude plugin validate <mod>`.
@@ -77,8 +93,17 @@ screen -S rd -p 0 -X stuff "$(printf 'COLORTERM=truecolor TERM=xterm-256color LA
 
 ### Checking the desktop
 
-The desktop app can't be driven from a script. Ask the person to `/reload-plugins` and look, and say exactly what to
-check. Record what they confirmed in the PR's Testing section.
+The desktop app can't be driven from a script, but it can be seen and measured.
+
+- **Screenshot** with `screencapture -x -D 2 <file>` (`-D 2` is the second display, `-D 1` the main one; `-x`
+  is silent). Ask which display the app is on.
+- **Crop** with `sips -c <height> <width> --cropOffset <y> <x> <in> --out <out>`, in the screenshot's own pixels.
+- **Measure** without an image library: convert the crop with `sips -s format bmp`, read the pixels in a short Python
+  script, and scan a column for where the brightness changes. That gives a button's top and bottom edges, so you can
+  tell whether two controls sit level to the pixel.
+- **Don't use `osascript` with System Events** to find or raise the window. It hung and raised a permission dialog.
+- **For what needs a person,** such as typing or focus, ask them to `/reload-plugins` and try it, and say exactly what to
+  check. Record what they confirmed in the PR's Testing section.
 
 ## Elements and layout
 
@@ -90,6 +115,14 @@ check. Record what they confirmed in the PR's Testing section.
 - **`borderColor`** takes a theme key or any colour string. Theme keys follow light and dark.
 - **Hover can only reveal or restyle, and only under a keyed Box.** VS Code and the mobile app have no hover, so every
   hover-only control needs a visible path somewhere else.
+- **`value` on an `Input` is set into the field whenever a draw changes it.** Don't pass state that `onInput` writes on
+  every key: each redraw puts the text back and moves the cursor, and a late redraw brings back older text. Pass a value
+  that holds still while the person types (fixed for the field's key, and reset when the pane opens or closes), or
+  none.
+- **A field keeps what was typed while its key stays the same; a new key empties it.** After a refused submit, keep the
+  key, so the person can fix the text instead of typing it again.
+- **`rows` of 2 or more types a new line the way the prompt box does:** Shift+Enter where the terminal can tell it from
+  Enter, and `\` then Enter anywhere. Enter submits.
 - **One strip, used everywhere.** When the same actions appear in two places, such as a row's ⋯ and the NOW card's ⋯,
   render one function in both. A variant for one surface cost more than it gave.
 
@@ -97,7 +130,18 @@ check. Record what they confirmed in the PR's Testing section.
 
 - **A Button drops `Text` colour.** Put colour outside the button or in a border, or use monochrome glyphs.
 - **A button pads its label.** Plain text next to a button needs vertical centring plus a small nudge to sit level.
-- **`Input` has a fixed width.** A growing wrapper doesn't change it, so keep placeholders short.
+- **A one-line `Input` has a fixed width.** No wrapper widens it, not even a full-width `Client` around it. Keep its
+  placeholder short.
+- **A field with `rows` of 2 or more fills its box, but only when that box is a column.** Put it in
+  `<Box flexGrow={1} flexDirection="column">`. In a row Box it keeps the fixed width. With a button beside it:
+  row › (growing column › `Input`) + button.
+- **The app redraws a pane on its own**, for example while a turn runs, and each redraw scrolls a long one-line field
+  back to its start. A two-line field wraps instead, so what is being typed stays in view.
+- **Spacing takes fractional cells**, such as `marginTop={0.4}`. A cell is about 12 px.
+- **An `Input`'s submit button sits a little below the top of the field.** A bordered Button beside it (not `plain`),
+  in a row with `alignItems="flex-start"` and `marginTop={0.4}`, is level with it to the pixel. A plain glyph is shorter
+  than a bordered button, so one margin can't level it in both looks: keep a toggle bordered in both, with
+  `variant="primary"` while it is on.
 - **A border always adds padding, even a clear one.** A Box has no corner radius, so a round border can't fake rounded
   hover corners.
 - **The colour word `transparent` draws a default border.** Use an rgba value instead.
@@ -114,6 +158,11 @@ check. Record what they confirmed in the PR's Testing section.
   same grey in truecolor and degrades well.
 - **Draw a panel's border dim and round:** `borderStyle: 'round'`, `borderDimColor: true`.
 - **A button can't be drawn on a border line**, so a ✕ that closes a panel goes at the right end of its title row.
+- **An `Input` wraps at the pane's width unless the Box holding it has a width in cells.** Beside a button, give the
+  field's Box `width: bodyColumns - <the button's cells>`. Without it, text past the box's edge, and a wrapped second
+  line, is drawn out of sight.
+- **Many terminals send Shift+Enter as plain Enter** until `/terminal-setup`. Tell people `\` then Enter for a new line,
+  which works in any terminal.
 - **Space out wrapping tags** with `columnGap: 2, rowGap: 0`, so wrapped lines don't leave blank lines.
 
 ## Hooks, keys and focus
@@ -155,6 +204,10 @@ check. Record what they confirmed in the PR's Testing section.
   `on('<event>', …)`, returning `{ value: … }` for a `$` call. Name `{ plugin: '*' }` where the event carries another
   plugin's name.
 - **Hover props aren't carried**, so check hover styles on screen.
+- **The test's `$` has no `ui.close`.** To run a `ui.open` hook, run a command whose handler calls `$.ui.open`.
+- **To find out whether redraws come from the mod,** count its draws in a test. A temporary probe in the render hook
+  calls `$.ui.status`; the test answers `on('ui.status', …)` and counts, then types into a field and advances the mocked
+  clock. Remove the probe afterwards.
 - **Avoid an apostrophe in a test name**; it broke parsing. Use ’ instead.
 - **Find elements by key** (`ui.find({ key })`). When an element has no key, such as a rule, match its text with
   `findAll({ type: 'Text', text: /…/ })`.
