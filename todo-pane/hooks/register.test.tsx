@@ -2296,3 +2296,33 @@ test('Undo refuses once a list changed after the move', async ($, on) => {
   expect(files.get(PATH)).toContain('Loose one')
   await ui.unmount()
 })
+
+test('terminal: no button is one cell wide, whatever the pane shows', async ($, on) => {
+  const files = threeLists('- [*] Current #a\n  a note\n- [ ] Here #bug\n  a note\n- [x] Closed\n\n## ux\n- [ ] Mine\n- [x] Old\n\n## Last\n- [ ] End\n')
+  fakeHost(on, files)
+  await $.session.start({ cwd: '/src/app', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const narrow = new Set<string>()
+  const seen = new Set<string>()
+  // A button with its chrome, `[ ⋯ ]`, is wide enough with one glyph; a plain one is as wide as its text.
+  const look = async () => {
+    for (const button of (await ui.findAll({ type: 'Button' })) as any[]) {
+      seen.add(button.key)
+      if (button.props.plain && [...String(button.text ?? '')].length < 2) narrow.add(button.key)
+    }
+  }
+  const press = async (key: string) => {
+    await ui.press({ key })
+    await look()
+  }
+  await look()
+  for (const key of ['todo-more-2', 'todo-more-now', 'todo-search-open', 'todo-search-close', 'todo-add-help', 'todo-help-close']) await press(key)
+  for (const key of ['todo-menu', 'todo-sort', 'todo-sort-groups', 'todo-sort-done']) await press(key)
+  for (const key of ['todo-menu', 'todo-clear', 'todo-clear-all', 'todo-undo-dismiss']) await press(key)
+  for (const key of ['todo-menu', 'todo-others', 'todo-other-open-0', 'todo-other-fold-1', 'todo-other-more-3', 'todo-other-move-3']) await press(key)
+  for (const key of ['todo-moved-dismiss', 'todo-other-back', 'todo-others-close', 'todo-notice-hide']) await press(key)
+  expect([...narrow]).toEqual([])
+  // Each was drawn, so the check above saw it.
+  for (const key of ['todo-up-2', 'todo-group-up-ux', 'todo-fold-1', 'todo-notes-2', 'todo-2']) expect([...seen]).toContain(key)
+  await ui.unmount()
+})

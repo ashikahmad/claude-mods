@@ -2636,7 +2636,7 @@ export const register: Register = (on, options) => {
         )}
       </Box>
     )
-    /** A ✕ to close a panel: in the terminal the space before is part of the button, two cells to press. */
+    /** A ✕ to close a panel or dismiss a bar: in the terminal the space before is part of the button, two cells to press. */
     const closeButton = (key: string, label: string, onPress: () => Promise<void>) => (
       <Button key={key} label={label} plain dimColor onPress={onPress}>
         {isTerminal ? ' ✕' : '✕'}
@@ -2717,7 +2717,8 @@ export const register: Register = (on, options) => {
         <Box key="todo-other-head" flexDirection="row" justifyContent="space-between" alignItems="center" gap="sm">
           <Box flexDirection="row" alignItems="center" columnGap={isTerminal ? 1 : 'xs'} flexShrink={1} minWidth={0}>
             <Button key="todo-other-back" label="Back to other lists" plain dimColor onPress={backToLists}>
-              ‹
+              {/* In the terminal the space after is part of the button, two cells to press. */}
+              {isTerminal ? '‹ ' : '‹'}
             </Button>
             <Box flexShrink={1} minWidth={0}>
               <Text weight="semibold" bold wrap="truncate-end">
@@ -3285,9 +3286,7 @@ export const register: Register = (on, options) => {
               <Button key="todo-undo" plain onPress={undoClear}>
                 <Text color={isTerminal ? 'claude' : undefined} bold={isTerminal}>Undo</Text>
               </Button>
-              <Button key="todo-undo-dismiss" label="Dismiss" plain dimColor onPress={async () => void (await update($, cleared, () => null))}>
-                ✕
-              </Button>
+              {closeButton('todo-undo-dismiss', 'Dismiss', async () => void (await update($, cleared, () => null)))}
             </Box>
           </Box>
         )}
@@ -3302,9 +3301,7 @@ export const register: Register = (on, options) => {
               <Button key="todo-moved-undo" plain onPress={undoMoved}>
                 <Text color={isTerminal ? 'claude' : undefined} bold={isTerminal}>Undo</Text>
               </Button>
-              <Button key="todo-moved-dismiss" label="Dismiss" plain dimColor onPress={async () => void (await update($, moved, () => null))}>
-                ✕
-              </Button>
+              {closeButton('todo-moved-dismiss', 'Dismiss', async () => void (await update($, moved, () => null)))}
             </Box>
           </Box>
         )}
