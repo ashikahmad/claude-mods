@@ -142,6 +142,21 @@ in the repo, a note in your notes app), ask Claude to copy them into this list.
   and the message says how to make the group: fix it, or add `## Name`, and send it again. In the terminal the field is
   labelled Add Task and the search field is framed, as an empty field there is dim text alone. **Open file**, in
   ⋯, opens the list in the app that opens `.md` files.
+- **Other lists…**, in ⋯, opens a panel of every other list in the lists folder: its title, its folder (a worktree by
+  its repo), when it changed and how many tasks are open. Lists whose folder is gone (a removed worktree) come first,
+  marked *folder gone*, and ⋯ says how many of them have open tasks (`1 to review`). Pressing one shows it
+  read-only: the pane is for this folder's list, so another list is looked at, never worked in, here. Each task and
+  each group has ⋯ with **Move here** and **Copy here**, done ones too; the list's own ⋯ has **Move open here**,
+  **Copy open here**, **Open file** and **Delete list…**. A list whose folder is gone also shows **Move N open here**
+  under its tasks. Done tasks start folded and groups after the first start closed, so a long list stays short.
+- Tasks taken from another list get this list's next ids and keep their state (a current one arrives half-done),
+  notes and tags. Each goes to the end of the group with the same name here (any case; no near match), or a new
+  group made at the end, or Ungrouped. A move takes them out of the other list, and a group it leaves empty goes too.
+  A bar under the field says what came (`Moved todo 12–14 into UX Concerns`), with **Undo**, which puts both lists
+  back only while neither has changed since. Copying the same task twice makes two copies.
+- **Delete list…** asks first, counting what goes, and moves the file to the Trash; where the folder still exists it
+  says the next session there starts an empty list. A line under the field names lists from removed folders that
+  still have open tasks, with **Review**; ✕ hides it until what waits there changes.
 - In the Claude desktop app, minimize the pane to a widget: it shows the current item (▶ and its title in the
   accent colour, then its id), the next one and the progress at a glance.
 
@@ -154,9 +169,17 @@ end of Ungrouped by default; `^n` picks a free id up to the next one; each line 
 its top), `/todo mv @group <@other|>@other` (a whole group, just before or after another), `/todo edit <id>`, `/todo edit @group [<title>]` (rename it), `/todo note <id> <text>` (add a line to its description, after its last one),
 `/todo rm <id>`, `/todo rm @group` (its done and skipped items go, the rest move to the end of Ungrouped, then
 the heading and its intro; `rm @-` is `clear @-`), `/todo clear [@group] [keep <n>]` (remove done and skipped items), `/todo renumber`,
-`/todo open`, `/todo path`, `/todo help`. `@word` names the group it names exactly, else the first whose name
+`/todo open`, `/todo path`, `/todo help`, `/todo lists` (the other lists, numbered, gone folders first),
+`/todo take <list> <ids|@group|open> [copy]` (move tasks here from another list, named by its number in
+`/todo lists` or a word of its name; `copy` leaves them there too). `@word` names the group it names exactly, else the first whose name
 starts with it, else the first that contains it, in any case (so `@ui` is UI, past UI polish); `@-` is Ungrouped, and a bare `@` is refused. `note` leaves out a `#tag` the item has already (in its title or
 description, in any case), so `/todo note 3 #ux` tags todo 3 without touching its title.
+
+## Next
+
+- **Other lists…** in ⋯: look at the other folders' lists, and move or copy their tasks here, a task, a group or
+  every open one at a time, with Undo. Lists from removed worktrees come first, with a notice under the field.
+- `/todo lists` and `/todo take <list> <ids|@group|open> [copy]`.
 
 ## From 0.13
 
