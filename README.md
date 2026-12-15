@@ -56,6 +56,11 @@ then `claude plugin update <mod>@claude-mods`. To remove: `claude plugin uninsta
 The mods run on your machine and send nothing anywhere, except team-pane when you turn on its
 optional model classifier; each doc says what its mod reads and sends.
 
+## Developing a mod
+
+[docs/mod-development.md](docs/mod-development.md) collects what building these mods taught: engine behaviour the
+types don't mention, the workarounds, and how to check a change in a real terminal and the desktop app before it ships.
+
 ## License
 
 [MIT](LICENSE)
